@@ -2047,6 +2047,33 @@ def preprocess_working_dataframe(
     return df, reports
 
 
+def print_preprocess_summary(reports):
+    print("=" * 72)
+    print("STAGE 2 PREPROCESSING SUMMARY")
+    print("=" * 72)
+    for key in [
+        "overview", "column_mapping", "fallback_derived_calculation", "timestamp_qc",
+        "sort_resample_qc", "unit_detection", "sensor_availability",
+        "raw_redundant_stuck_sensors", "range_report", "gap_report",
+        "spike_correction", "residual_spike_assessment",
+        "fsm_input_spike_correction", "fsm_input_spike_events",
+        "outlier_report", "smooth_report",
+        "base_derived_comparison", "base_derived_selection",
+        "mse_recalculation", "mse_comparison", "mse_selection",
+        "fsm_input_preparation", "fsm_conversion", "logical_report",
+        "logical_correction_events", "rop_tail_statistics",
+        "contextual_stuck_sensors", "handoff_readiness",
+        "processed_redundant_stuck_sensors", "data_quality_score",
+    ]:
+        print(f"\n{key.upper()}")
+        display(reports[key])
+
+    print("\nProcessed CSV:", reports["processed_csv_path"])
+    if "html_path" in reports:
+        print("Comparison HTML:", reports["html_path"])
+    print("\nFINAL DECISION:", reports["handoff_readiness"].iloc[-1]["status"])
+
+
 # ============================================================
 # RUN STAGE 2
 # ============================================================
@@ -2090,27 +2117,4 @@ if __name__ == "__main__":
 
     processed_df, reports = preprocess_working_dataframe(stage2_input_df, config)
 
-    print("=" * 72)
-    print("STAGE 2 PREPROCESSING SUMMARY")
-    print("=" * 72)
-    for key in [
-        "overview", "column_mapping", "fallback_derived_calculation", "timestamp_qc",
-        "sort_resample_qc", "unit_detection", "sensor_availability",
-        "raw_redundant_stuck_sensors", "range_report", "gap_report",
-        "spike_correction", "residual_spike_assessment",
-        "fsm_input_spike_correction", "fsm_input_spike_events",
-        "outlier_report", "smooth_report",
-        "base_derived_comparison", "base_derived_selection",
-        "mse_recalculation", "mse_comparison", "mse_selection",
-        "fsm_input_preparation", "fsm_conversion", "logical_report",
-        "logical_correction_events", "rop_tail_statistics",
-        "contextual_stuck_sensors", "handoff_readiness",
-        "processed_redundant_stuck_sensors", "data_quality_score",
-    ]:
-        print(f"\n{key.upper()}")
-        display(reports[key])
-
-    print("\nProcessed CSV:", reports["processed_csv_path"])
-    if "html_path" in reports:
-        print("Comparison HTML:", reports["html_path"])
-    print("\nFINAL DECISION:", reports["handoff_readiness"].iloc[-1]["status"])
+    print_preprocess_summary(reports)

@@ -13,7 +13,7 @@ The engine distinguishes drilling, circulating/rotating, connection, stationary,
 ## Install
 
 ```bash
-git clone https://github.com/fidanibrahimova24/finite-state-machine-based-rig-state-detection.git
+git clone https://github.com/Open-Source-Drilling-Community/finite-state-machine-based-rig-state-detection.git
 cd finite-state-machine-based-rig-state-detection
 python3 -m venv .venv
 source .venv/bin/activate
@@ -27,6 +27,18 @@ On Windows PowerShell, activate the environment with:
 ```powershell
 .venv\Scripts\Activate.ps1
 ```
+
+## Run in your browser
+
+From the installed environment, start the local workbench:
+
+```bash
+rig-state-fsm-web
+```
+
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765) and choose **Try synthetic example** or upload a CSV. For a raw EDR export, confirm the channel mapping and units and supply the verified bit size or schedule. Download the labeled CSV, state intervals, QC report, or the full bundle. Select **Open dashboard** for linked plots and stand and bit-run analysis.
+
+See the [workflow and data reference](docs/workflow.md) for required columns, supported units, Python examples, and QC troubleshooting.
 
 ## Run a new well
 

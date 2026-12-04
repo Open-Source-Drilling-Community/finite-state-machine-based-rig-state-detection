@@ -9,8 +9,8 @@ import numpy as np
 import os
 import re
 import warnings
+from rig_state_fsm.validation import parse_boolean_flags
 from pathlib import Path
-warnings.filterwarnings("ignore")
 
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -24,7 +24,7 @@ except ImportError:  # CLI/package execution does not require Jupyter/IPython.
 # 0. USER SETTINGS
 # ============================================================
 
-OUTPUT_DIR = Path(os.environ.get("FSM_OUTPUT_DIR", "fsm_memory_safe_outputs"))
+OUTPUT_DIR = Path(globals().get("fsm_output_dir", os.environ.get("FSM_OUTPUT_DIR", "fsm_memory_safe_outputs")))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Critical memory controls
@@ -206,7 +206,7 @@ else:
 
 # Honor the Stage-2 row-quality contract before resampling or interpolation.
 if "FSM_INPUT_VALID" in raw.columns:
-    stage2_valid = raw["FSM_INPUT_VALID"].fillna(False).astype(bool)
+    stage2_valid = parse_boolean_flags(raw["FSM_INPUT_VALID"], allow_missing=True)
     stage2_valid_pct = float(stage2_valid.mean() * 100.0)
 else:
     stage2_valid = pd.Series(True, index=raw.index)
@@ -223,6 +223,8 @@ for internal, source in colmap.items():
 
 # Drop bad timestamps and duplicate timestamps before feature creation.
 df = df[df["FSM_TIMESTAMP"].notna() & df["_STAGE2_VALID"]].drop(columns="_STAGE2_VALID")
+if df.empty:
+    raise ValueError("No rows have both a valid timestamp and usable FSM input.")
 df = df.sort_values("FSM_TIMESTAMP").reset_index(drop=True)
 
 numeric_cols = [c for c in df.columns if c != "FSM_TIMESTAMP"]
@@ -1149,31 +1151,6 @@ STATE_COLORS = {
     "Unknown": "#8c8c8c",
 }
 
-def downsample_for_plot(plot_df, max_points):
-    if len(plot_df) <= max_points:
-        return plot_df.copy()
-    step = int(np.ceil(len(plot_df) / max_points))
-    return plot_df.iloc[::step].copy()
-
-def find_active_windows(df_in, hours=8, top_n=10):
-    temp = df_in[["FSM_TIMESTAMP", "PUMP_ON", "RPM_ON", "WOB_ON", "ROP_ON", "BIT_MOVING", "HOLE_ADVANCING"]].copy()
-    temp["activity"] = temp[["PUMP_ON", "RPM_ON", "WOB_ON", "ROP_ON", "BIT_MOVING", "HOLE_ADVANCING"]].astype(int).sum(axis=1)
-    minute_score = temp.set_index("FSM_TIMESTAMP")["activity"].resample("1min").sum().fillna(0)
-    rolling_score = minute_score.rolling(f"{hours}h", min_periods=30).sum()
-    if rolling_score.dropna().empty:
-        start = df_in["FSM_TIMESTAMP"].min()
-        return pd.DataFrame([{"Start": start, "End": start + pd.Timedelta(hours=hours), "Activity Score": 0}])
-    top = rolling_score.sort_values(ascending=False).head(top_n)
-    return pd.DataFrame([{"Start": end_t - pd.Timedelta(hours=hours), "End": end_t, "Activity Score": score} for end_t, score in top.items()])
-
-active_windows = find_active_windows(df, hours=ACTIVE_WINDOW_HOURS, top_n=10)
-auto_start = active_windows.iloc[0]["Start"]
-auto_end = active_windows.iloc[0]["End"]
-
-print("\n=== SUGGESTED ACTIVE WINDOWS FOR PLOTTING ===")
-display(active_windows)
-print("Automatic active plotting window:", auto_start, "to", auto_end)
-
 def _make_state_segment_traces(plot_df, x_col, y_col="BIT_DEPTH_SM", name_prefix=""):
     traces = []
     temp = plot_df.copy().reset_index(drop=True)
@@ -1498,7 +1475,7 @@ from plotly.offline import get_plotlyjs
 
 # Well identity is dashboard metadata only; it never changes the FSM logic.
 # CLI users can set it with --well-name or the FSM_WELL_NAME environment variable.
-WELL_NAME = os.environ.get("FSM_WELL_NAME", globals().get("WELL_NAME", "FSM_Well"))
+WELL_NAME = globals().get("fsm_well_name", os.environ.get("FSM_WELL_NAME", globals().get("WELL_NAME", "FSM_Well")))
 UNIFIED_MAX_POINTS = 24000
 BITRUN_BOUNDARY_FT = 150.0 * 3.280839895
 BITRUN_NEAR_SURFACE_FT = 5.0 * 3.280839895
@@ -1795,9 +1772,21 @@ else:
 # 14D. Period summaries
 # -------------------------
 def period_summary(freq):
-    z=ops.copy(); z["Period"]=z.FSM_TIMESTAMP.dt.to_period(freq).dt.start_time
-    return z.groupby(["Period","RigState"],as_index=False).agg(Duration_sec=("Duration_sec","sum"),Samples=("RigState","size"),Drilled_ft=("Drilled_ft","sum")).assign(Duration_hr=lambda a:a.Duration_sec/3600.0)
-fsm_hourly_summary=period_summary("h"); fsm_daily_summary=period_summary("D"); fsm_weekly_summary=period_summary("W"); fsm_monthly_summary=period_summary("M")
+    # Periods use the displayed local clock, without timezone metadata.
+    period = ops["FSM_TIMESTAMP"].dt.tz_localize(None).dt.to_period(freq).dt.start_time
+    return (
+        ops.assign(Period=period)
+        .groupby(["Period", "RigState"], as_index=False)
+        .agg(Duration_sec=("Duration_sec", "sum"), Samples=("RigState", "size"),
+             Drilled_ft=("Drilled_ft", "sum"))
+        .assign(Duration_hr=lambda summary: summary.Duration_sec / 3600.0)
+    )
+
+
+fsm_hourly_summary = period_summary("h")
+fsm_daily_summary = period_summary("D")
+fsm_weekly_summary = period_summary("W")
+fsm_monthly_summary = period_summary("M")
 
 # -------------------------
 # 14E. JSON payload
@@ -2096,7 +2085,7 @@ function init(){try{loadSaved();mainPlot();bitRunDepthPlot();const ov=(P.overall
 document.addEventListener('DOMContentLoaded',init);
 </script></body></html>'''
 
-html=html_template.replace("__PLOTLY_JS__",get_plotlyjs()).replace("__PAYLOAD__",json.dumps(payload,separators=(",",":"),ensure_ascii=False))
+html=html_template.replace("__PLOTLY_JS__",get_plotlyjs()).replace("__PAYLOAD__",json.dumps(payload, separators=(",", ":"), ensure_ascii=False).replace("<", r"\u003c"))
 unified_html_path=OUTPUT_DIR/"fsm_UNIFIED_linked_operational_bitrun_dashboard.html"
 unified_html_path.write_text(html,encoding="utf-8")
 

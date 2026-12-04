@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rig State Workbench</title>
+<style>
+:root{font:16px/1.55 system-ui,sans-serif;color:#162d38;background:#f1f6f5;--muted:#4b6570;--border:#cfdcdb;--accent:#0b695d;--dark:#0d3036}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}header{background:var(--dark);color:#fff;padding:2.6rem max(1.2rem,calc((100% - 1080px)/2)) 3.2rem}header p{color:#c8e0dc;margin:.4rem 0 0}h1,h2,h3,p{margin-top:0}h1{font-size:clamp(2rem,5vw,3.3rem);letter-spacing:-.055em;line-height:1.12;margin-bottom:.4rem}h2{font-size:1.35rem;margin-bottom:.5rem}h3{font-size:1.05rem;margin-bottom:.45rem}
+main{max-width:1080px;margin:-1.25rem auto 3rem;padding:0 1rem;display:grid;gap:1.2rem;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:start}.card{background:white;border:1px solid var(--border);border-radius:16px;padding:1.35rem;min-width:0}.muted,small{color:var(--muted)}label{display:block;font-weight:650}input,select,button{font:inherit}input:not([type=file]),select{width:100%;border:1px solid #91aaa9;border-radius:7px;padding:.55rem .65rem;background:#fff;color:inherit}input[type=file]{max-width:100%;margin-top:.4rem}button,.action{border:1px solid var(--accent);border-radius:7px;padding:.55rem .9rem;background:var(--accent);color:white;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block}button.secondary,.action.secondary{background:white;color:var(--accent)}button:disabled{opacity:.55;cursor:wait}:focus-visible{outline:3px solid #c5861b;outline-offset:3px}.field{margin:0 0 1rem}.grid,.unit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}.grid label,.unit-grid label{font-size:.9rem}.grid select,.unit-grid select{margin-top:.2rem}details{margin:1rem 0;border:1px solid var(--border);padding:.65rem;border-radius:8px}summary{cursor:pointer;font-weight:700}details .grid{margin-top:.65rem}.actions{display:flex;flex-wrap:wrap;gap:.55rem;margin-top:1rem}.notice{border-left:4px solid var(--accent);padding:.65rem .8rem;background:#e9f5f2;color:var(--dark)}.notice.error{border-color:#a0372a;background:#fdf0ec;color:#76271f}.state{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.1rem .6rem;margin:.65rem 0}.state meter{grid-column:1/-1;width:100%;height:.6rem;accent-color:var(--accent);background:#e6efed}.state meter::-webkit-meter-optimum-value{background:var(--accent)}.section-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:.4rem;align-items:end;margin:.5rem 0}.section-row label{font-size:.82rem}.section-row button{padding:.5rem}.footnote{margin:.8rem 0 0}
+@media(max-width:760px){main{grid-template-columns:1fr}header{padding-bottom:2.7rem}}
+@media(max-width:420px){.grid,.unit-grid{grid-template-columns:1fr}.section-row{grid-template-columns:1fr 1fr}.card{padding:1rem}}
+</style>
+</head>
+<body>
+<header><h1>Rig State Workbench</h1><p>Classify drilling operations from surface EDR data.</p></header>
+<main>
+<section class="card" aria-labelledby="input-title">
+<h2 id="input-title">Well data</h2>
+<p class="muted">Upload a CSV or run a synthetic example.</p>
+<form id="analysis">
+<div class="field"><label for="mode">Input type</label><select id="mode">
+<option value="raw">Raw EDR CSV</option><option value="stage1">Stage 1 · mapped and calculated</option><option value="stage2">Stage 2 · FSM-ready</option>
+</select></div>
+<div class="field"><label for="well">Well name <small>(optional)</small></label><input id="well" maxlength="120" placeholder="My well"></div>
+<div class="field"><label for="file">CSV file</label><input type="file" id="file" accept=".csv,text/csv" required aria-describedby="file-help"><br><small id="file-help">UTF-8 CSV, up to 25 MiB. Files are processed on this computer.</small></div>
+<div id="raw-settings" hidden>
+<h3>Channel mapping</h3>
+<p class="muted">Confirm the suggested columns. Use the time field for a full timestamp or pair it with a date field.</p>
+<div id="required" class="grid"></div>
+<details><summary>Optional channels</summary><div id="optional" class="grid"></div></details>
+<h3>Source units</h3>
+<p class="muted">Match these units to the CSV before running.</p>
+<div id="units" class="unit-grid"></div>
+<details><summary>Verified bit sizes</summary>
+<p class="muted footnote">Use a mapped bit-diameter column, add depth sections in measured feet, or specify a verified single size in inches.</p>
+<div id="sections"></div>
+<button type="button" class="secondary" id="add-section">Add bit section</button>
+<div class="field footnote"><label for="diameter">Fallback diameter (in)</label><input id="diameter" type="number" min="0.0001" step="any"></div>
+</details>
+</div>
+<div class="actions"><button type="submit" id="run">Run classification</button><button type="button" class="secondary" id="example">Try synthetic example</button></div>
+</form>
+</section>
+<section class="card" id="results" aria-labelledby="results-title">
+<h2 id="results-title">Results</h2>
+<p id="status" role="status" class="muted">Classification results and downloads will appear here.</p>
+<div id="outputs" hidden><h3 id="result-well"></h3><div id="states"></div><div class="actions" id="downloads"></div></div>
+</section>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const limit = 25 * 1024 * 1024;
+const labels = {dashboard:"Open dashboard", labels:"Labeled CSV", intervals:"State intervals", qc:"Stage 2 QC", archive:"All reports ZIP"};
+const aliases = {
+  TIME:["Timestamp","DateTime","UtcTime","RigTime"], DATE:["Date"],
+  BIT_DEPTH:["DBTM","BDEP"], HOLE_DEPTH:["DMEA","MD"], BLOCK_POSITION:["BPOS"],
+  HOOK_LOAD:["HKLD","HKLA"], ROTARY_RPM:["RPMA","RPM"], ROTARY_TORQUE:["TQA"],
+  PUMP_OUTPUT:["MFIA","Flow In"], PUMP_PRESSURE:["SPPA","SPP","Standpipe Pressure"],
+  WOB_ORIGINAL:["WOBA","WOB"], ROP_ORIGINAL:["ROPA","ROP"],
+  DIFF_PRESSURE_ORIGINAL:["DP","Differential Pressure"], BIT_DIAMETER_IN:["Bit Diameter","Bit Size"]
+};
+let csv = "";
+const settings = fetch("/settings").then(response => {
+  if (!response.ok) throw Error("Could not load channel and unit settings.");
+  return response.json();
+});
+function showStatus(message, error=false) {
+  get("status").textContent = message;
+  get("status").className = error ? "notice error" : "notice";
+}
+function headerColumns(text) {
+  const columns = [];
+  let field = "", quoted = false;
+  for (let i=0; i<text.length; i++) {
+    const char = text[i];
+    if (char === '"' && quoted && text[i+1] === '"') { field += '"'; i++; }
+    else if (char === '"' && (quoted || !field)) quoted = !quoted;
+    else if (!quoted && char === ",") { columns.push(field); field = ""; }
+    else if (!quoted && (char === "\n" || char === "\r")) break;
+    else field += char;
+  }
+  return [...columns, field];
+}
+function selectField(parent, key, label, values, chosen) {
+  const control = document.createElement("label");
+  control.textContent = label;
+  const select = document.createElement("select");
+  select.dataset.key = key;
+  values.forEach(value => select.add(new Option(value || "— Unmapped —", value)));
+  select.value = chosen;
+  control.append(select);
+  parent.append(control);
+}
+function updateSettingsVisibility() {
+  const rawSettings = get("raw-settings");
+  rawSettings.hidden = !(csv && get("mode").value === "raw");
+  for (const field of rawSettings.querySelectorAll("input,select,button")) field.disabled = rawSettings.hidden;
+}
+get("mode").addEventListener("change", updateSettingsVisibility);
+get("file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  csv = "";
+  updateSettingsVisibility();
+  if (!file) return;
+  if (file.size > limit) {
+    showStatus("Choose a CSV up to 25 MiB. Use the CLI for larger exports.", true);
+    event.target.value = "";
+    return;
+  }
+  try {
+    const [text, fields] = await Promise.all([file.text(), settings]);
+    if (event.target.files[0] !== file) return;
+    csv = text.replace(/^\uFEFF/, "");
+    const columns = headerColumns(csv);
+    const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+    for (const id of ["required", "optional", "units"]) get(id).replaceChildren();
+    for (const [key, label] of Object.entries(fields.channels)) {
+      const preferred = [key, ...(aliases[key] || [])].map(normalize);
+      const guess = preferred.map(alias => columns.find(column => normalize(column) === alias)).find(Boolean) || "";
+      selectField(get(fields.required.includes(key) ? "required" : "optional"), key, label, ["", ...columns], guess);
+    }
+    for (const [key, choices] of Object.entries(fields.units)) selectField(get("units"), key, key, choices, choices[0]);
+    updateSettingsVisibility();
+  } catch (error) {
+    csv = "";
+    showStatus(error.message, true);
+  }
+});
+get("add-section").addEventListener("click", () => {
+  const row = document.createElement("div");
+  row.className = "section-row";
+  for (const [key,label] of [["top_depth_ft","Top (ft)"],["base_depth_ft","Base (ft)"],["bit_diameter_in","Diameter (in)"]]) {
+    const wrapper = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "number"; input.step = "any"; input.min = key === "bit_diameter_in" ? "0.0001" : "0";
+    input.required = true; input.dataset.key = key;
+    wrapper.textContent = label;
+    wrapper.append(input);
+    row.append(wrapper);
+  }
+  const remove = document.createElement("button");
+  remove.type = "button"; remove.className = "secondary"; remove.textContent = "Remove";
+  remove.addEventListener("click", () => row.remove());
+  row.append(remove);
+  get("sections").append(row);
+  row.querySelector("input").focus();
+});
+function values(selector) {
+  return Object.fromEntries([...document.querySelectorAll(selector)].filter(el => el.value).map(el => [el.dataset.key, el.value]));
+}
+async function analyze(mode) {
+  get("run").disabled = get("example").disabled = true;
+  get("outputs").hidden = true;
+  showStatus("Processing well data…");
+  try {
+    const options = {mode, well:get("well").value.trim()};
+    if (mode !== "example") options.csv = csv;
+    if (mode === "raw") {
+      options.columns = values("#required select, #optional select");
+      options.units = values("#units select");
+      options.diameter = get("diameter").value ? Number(get("diameter").value) : null;
+      options.sections = [...document.querySelectorAll(".section-row")].map(row =>
+        Object.fromEntries([...row.querySelectorAll("input")].map(el => [el.dataset.key, Number(el.value)])));
+    }
+    const response = await fetch("/analyze", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(options)});
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || "Analysis failed.");
+    get("result-well").textContent = result.well || "";
+    get("states").replaceChildren();
+    get("downloads").replaceChildren();
+    if (result.status === "review") showStatus("Stage 2 needs review. Failed checks: " + result.failed.join(", ") + ".", true);
+    else showStatus(result.samples.toLocaleString() + " classified samples after FSM resampling.");
+    for (const state of result.states || []) {
+      const row = document.createElement("div");
+      row.className = "state";
+      const name = document.createElement("span"), percent = document.createElement("strong"), bar = document.createElement("meter");
+      name.textContent = state.RigState; percent.textContent = state.Percentage + "%";
+      bar.max = 100; bar.value = state.Percentage; bar.setAttribute("aria-label", state.RigState + " percentage");
+      row.append(name,percent,bar); get("states").append(row);
+    }
+    for (const report of result.reports) {
+      const link = document.createElement("a");
+      link.className = report === "dashboard" ? "action" : "action secondary";
+      link.href = "/runs/" + result.run + "/" + report; link.textContent = labels[report];
+      if (report === "dashboard") { link.target = "_blank"; link.rel = "noopener"; }
+      get("downloads").append(link);
+    }
+    get("outputs").hidden = false;
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    get("run").disabled = get("example").disabled = false;
+  }
+}
+get("analysis").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!csv) { showStatus("Choose a CSV and wait for its columns to load.", true); return; }
+  analyze(get("mode").value);
+});
+get("example").addEventListener("click", () => analyze("example"));
+</script>
+</body>
+</html>

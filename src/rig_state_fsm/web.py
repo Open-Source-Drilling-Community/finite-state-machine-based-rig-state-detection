@@ -1,0 +1,200 @@
+"""Local browser interface for the rig-state Python library."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import tempfile
+import traceback
+import uuid
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from importlib.resources import files
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pandas as pd
+
+from .channels import RAW_CHANNELS, RAW_UNITS, REQUIRED_CHANNELS
+from .example import EXAMPLE_UNITS, example_frame
+from .runner import DASHBOARD_FILENAME, classify_frame, prepare_raw, preprocess_frame, read_table
+
+MAX_CSV_BYTES = 25 * 1024 * 1024
+MAX_REQUEST_BYTES = 2 * MAX_CSV_BYTES + 65536
+STATE_COUNTS = "fsm_state_counts_corrected.csv"
+LABELS = "fsm_labeled_compact_corrected.csv"
+READY_COLUMNS = {
+    "TIMESTAMP", "FSM_INPUT_VALID", "BIT_DEPTH_FSM_FT", "HOLE_DEPTH_FSM_FT",
+    "HOOK_LOAD_FSM_INPUT", "PUMP_OUTPUT_FSM_GPM", "PUMP_PRESSURE_FSM_PSI",
+    "ROTARY_RPM_FSM_INPUT", "ROTARY_TORQUE_FSM_KFT_LBF",
+    "WOB_FSM_KLBF", "ROP_FSM_FT_HR",
+}
+REPORTS = {
+    "dashboard": ("fsm", DASHBOARD_FILENAME, "text/html; charset=utf-8"),
+    "labels": ("fsm", LABELS, "text/csv; charset=utf-8"),
+    "intervals": ("fsm", "fsm_state_intervals_corrected.csv", "text/csv; charset=utf-8"),
+    "qc": ("stage2", "stage2_handoff_readiness.csv", "text/csv; charset=utf-8"),
+    "archive": ("", "reports.zip", "application/zip"),
+}
+
+
+def analyze(options: dict, run_dir: Path) -> dict:
+    mode = options.get("mode")
+    if mode not in {"example", "raw", "stage1", "stage2"}:
+        raise ValueError("Choose an input type.")
+    well = options.get("well") or ("Synthetic example" if mode == "example" else "My well")
+    if not isinstance(well, str) or len(well) > 120:
+        raise ValueError("Enter a well name up to 120 characters.")
+
+    input_path = run_dir / "input.csv"
+    if mode == "example":
+        frame = example_frame()
+        frame.to_csv(input_path, index=False)
+        options = {"units": EXAMPLE_UNITS}
+        options["columns"] = {column: column for column in frame.columns}
+    else:
+        csv_text = options.get("csv")
+        if not isinstance(csv_text, str) or not csv_text.strip():
+            raise ValueError("Choose a CSV file containing data.")
+        data = csv_text.encode("utf-8")
+        if len(data) > MAX_CSV_BYTES:
+            raise ValueError("The browser accepts CSV files up to 25 MiB. Use the CLI for larger exports.")
+        input_path.write_bytes(data)
+
+    if mode in {"raw", "example"}:
+        columns = options.get("columns")
+        units = options.get("units")
+        sections = options.get("sections", [])
+        if not isinstance(columns, dict) or not isinstance(units, dict) or not isinstance(sections, list):
+            raise ValueError("Provide a channel mapping, units and a list of bit sections.")
+        frame = prepare_raw(input_path, run_dir / "stage1", columns=columns, units=units,
+                            bit_diameter=options.get("diameter"), bit_sections=sections)
+    else:
+        frame = read_table(input_path)
+    if frame.empty:
+        raise ValueError("The CSV contains column headers but no data rows.")
+
+    if mode == "stage2":
+        missing = READY_COLUMNS - set(frame.columns)
+        if missing:
+            raise ValueError(f"Stage-2 CSV is missing: {', '.join(sorted(missing))}.")
+    else:
+        frame, reports = preprocess_frame(frame, run_dir / "stage2", html=False)
+        checks = reports["handoff_readiness"]
+        if checks.iloc[-1]["status"] != "READY FOR FSM":
+            failed = checks.loc[checks["status"].eq("FAIL"), "check"].tolist()
+            return {"status": "review", "failed": failed, "reports": ["qc"]}
+
+    classify_frame(frame, run_dir / "fsm", well)
+    counts = pd.read_csv(run_dir / "fsm" / STATE_COUNTS)
+    with tempfile.TemporaryDirectory() as bundle_dir:
+        for stage in ("stage1", "stage2", "fsm"):
+            if (run_dir / stage).is_dir():
+                shutil.copytree(run_dir / stage, Path(bundle_dir) / stage)
+        shutil.make_archive(str(run_dir / "reports"), "zip", bundle_dir)
+    return {
+        "status": "complete", "well": well, "samples": int(counts["Count"].sum()),
+        "states": counts.to_dict("records"),
+        "reports": [key for key, (stage, name, _) in REPORTS.items() if (run_dir / stage / name).is_file()],
+    }
+
+
+class WorkbenchHandler(BaseHTTPRequestHandler):
+    def send_data(self, body, content_type, status=HTTPStatus.OK, filename=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, body, status=HTTPStatus.OK):
+        self.send_data(json.dumps(body).encode(), "application/json", status)
+
+    def valid_host(self):
+        return self.headers.get("Host") in {
+            f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"
+        }
+
+    def do_GET(self):
+        if not self.valid_host():
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        path = urlsplit(self.path).path
+        if path == "/":
+            html = files("rig_state_fsm").joinpath("workbench.html").read_bytes()
+            self.send_data(html, "text/html; charset=utf-8")
+        elif path == "/settings":
+            self.send_json({"channels": RAW_CHANNELS, "units": RAW_UNITS, "required": sorted(REQUIRED_CHANNELS)})
+        else:
+            match = re.fullmatch(r"/runs/([0-9a-f]{32})/([a-z]+)", path)
+            if not match or match[2] not in REPORTS:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            stage, name, content_type = REPORTS[match[2]]
+            report = self.server.output_root / match[1] / stage / name
+            if not report.is_file():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self.send_data(report.read_bytes(), content_type, filename=None if match[2] == "dashboard" else name)
+
+    def do_POST(self):
+        origin = self.headers.get("Origin")
+        if not self.valid_host() or (origin and origin != f"http://{self.headers['Host']}"):
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        if self.path != "/analyze":
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        if self.headers.get_content_type() != "application/json":
+            self.send_json({"error": "Send a JSON request."}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if not 0 < length <= MAX_REQUEST_BYTES:
+            self.send_json({"error": "Choose a CSV up to 25 MiB."}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return
+        run_dir = self.server.output_root / uuid.uuid4().hex
+        run_dir.mkdir()
+        try:
+            options = json.loads(self.rfile.read(length))
+            if not isinstance(options, dict):
+                raise ValueError("Invalid analysis request.")
+            result = analyze(options, run_dir)
+        except (ValueError, KeyError, TypeError) as exc:
+            shutil.rmtree(run_dir)
+            self.send_json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
+            return
+        except Exception:
+            shutil.rmtree(run_dir)
+            traceback.print_exc()
+            self.send_json({"error": "Analysis failed. See the terminal for details."}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        (run_dir / "input.csv").unlink(missing_ok=True)
+        self.send_json({**result, "run": run_dir.name})
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Open the local rig-state browser workbench.")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args(argv)
+    with tempfile.TemporaryDirectory(prefix="rig-fsm-") as output_dir:
+        with HTTPServer(("127.0.0.1", args.port), WorkbenchHandler) as server:
+            server.output_root = Path(output_dir)
+            print(f"Open http://127.0.0.1:{server.server_port} in your browser. Press Ctrl+C to stop.", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+
+
+if __name__ == "__main__":
+    main()

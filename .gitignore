@@ -14,3 +14,5 @@ data/input/
 fsm_stage1_outputs/
 fsm_memory_safe_outputs/
 .DS_Store
+
+!src/rig_state_fsm/workbench.html

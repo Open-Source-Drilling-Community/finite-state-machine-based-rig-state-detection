@@ -1,9 +1,11 @@
-
-import pandas as pd
-import numpy as np
-import os
 import json
+import os
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from rig_state_fsm.channels import RAW_CHANNELS, RAW_UNITS
 
 try:
     from IPython.display import display
@@ -23,7 +25,8 @@ except ImportError:
 # -----------------------------
 # USER SETTINGS
 # -----------------------------
-FILE_NAME = os.environ.get("FSM_STAGE1_INPUT", "").strip()
+options = globals().get("stage1_options")
+FILE_NAME = options["input"] if options else os.environ.get("FSM_STAGE1_INPUT", "").strip()
 
 if not FILE_NAME:
     raise FileNotFoundError(
@@ -32,18 +35,20 @@ if not FILE_NAME:
 
 FALLBACK_FILE_NAMES = [FILE_NAME]
 
-OUTPUT_DIR = Path("fsm_stage1_outputs")
+OUTPUT_DIR = Path(options["output"]) if options else Path("fsm_stage1_outputs")
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Calculation assumptions must be supplied for each well. A bit diameter cannot
 # be inferred safely from depth alone. If the raw data do not contain a usable
 # bit-size channel, provide FSM_BIT_SECTIONS_JSON. An optional single-size
 # fallback may be supplied explicitly with FSM_DEFAULT_BIT_DIAMETER_IN.
-DEFAULT_BIT_SECTION_SCHEDULE_FT = json.loads(
-    os.environ.get("FSM_BIT_SECTIONS_JSON", "[]")
-)
-_default_bit_text = os.environ.get("FSM_DEFAULT_BIT_DIAMETER_IN", "").strip()
-DEFAULT_BIT_DIAMETER_IN = float(_default_bit_text) if _default_bit_text else None
+if options:
+    DEFAULT_BIT_SECTION_SCHEDULE_FT = options["sections"]
+    DEFAULT_BIT_DIAMETER_IN = options["diameter"]
+else:
+    DEFAULT_BIT_SECTION_SCHEDULE_FT = json.loads(os.environ.get("FSM_BIT_SECTIONS_JSON", "[]"))
+    _default_bit_text = os.environ.get("FSM_DEFAULT_BIT_DIAMETER_IN", "").strip()
+    DEFAULT_BIT_DIAMETER_IN = float(_default_bit_text) if _default_bit_text else None
 
 # Used only when BIT_DIAMETER is not mapped and no valid section schedule applies.
 # Units expected below:
@@ -122,6 +127,8 @@ print("\nUsing file:")
 print(file_path)
 
 df = pd.read_csv(file_path, low_memory=False)
+if df.empty:
+    raise ValueError("The CSV contains column headers but no data rows.")
 all_cols = list(df.columns)
 
 print("\n=== AVAILABLE COLUMNS ===")
@@ -180,79 +187,35 @@ def pick_column(target_name):
             print("No matches. Try again or type 'no'.")
 
 
-print("\nSelect dataset columns.")
+if options:
+    selected_columns = {key: options["columns"].get(key) for key in RAW_CHANNELS}
+    missing = sorted({source for source in selected_columns.values() if source and source not in all_cols})
+    if missing:
+        raise ValueError(f"Mapped channels missing from CSV: {', '.join(missing)}")
+else:
+    print("\nSelect dataset columns.")
+    selected_columns = {key: pick_column(label) for key, label in RAW_CHANNELS.items()}
 
-DATE_col              = pick_column("Date column")
-TIME_col              = pick_column("Time / timestamp column")
-BIT_DEPTH_col         = pick_column("Bit depth")
-HOLE_DEPTH_col        = pick_column("Hole depth / total depth")
-BLOCK_POSITION_col    = pick_column("Block height / block position")
-HOOK_LOAD_col         = pick_column("Hook load")
-WOB_col               = pick_column("Recorded WOB")
-ROP_col               = pick_column("Recorded ROP")
-ROTARY_RPM_col        = pick_column("Rotary RPM")
-ROTARY_TORQUE_col     = pick_column("Rotary torque")
-PUMP_OUTPUT_col       = pick_column("Pump output / flow rate in")
-PUMP_PRESSURE_col     = pick_column("Standpipe pressure / pump pressure")
-DIFF_PRESSURE_col     = pick_column("Recorded differential pressure")
-BIT_RPM_col           = pick_column("Bit RPM")
-BIT_TORQUE_col        = pick_column("Bit torque")
-DEPTH_OF_CUT_col      = pick_column("Depth of cut")
-BIT_DIAMETER_col      = pick_column("Bit diameter")
-MSE_TOTAL_col         = pick_column("Recorded classical / total MSE")
-MSE_DOWNHOLE_col      = pick_column("Recorded hydraulic / downhole MSE")
-
+# Keep the established Stage-1 export column order.
+column_order = (
+    "DATE", "TIME", "BLOCK_POSITION", "HOOK_LOAD", "BIT_DEPTH", "HOLE_DEPTH",
+    "PUMP_OUTPUT", "PUMP_PRESSURE", "DIFF_PRESSURE_ORIGINAL", "WOB_ORIGINAL",
+    "ROP_ORIGINAL", "ROTARY_RPM", "BIT_RPM", "ROTARY_TORQUE", "BIT_TORQUE",
+    "DEPTH_OF_CUT", "BIT_DIAMETER_IN", "MSE_TEALE_ORIGINAL", "MSE_HYDRAULIC_ORIGINAL",
+)
 column_mapping = {
-    "DATE": DATE_col,
-    "TIME": TIME_col,
-    "BLOCK_POSITION": BLOCK_POSITION_col,
-    "HOOK_LOAD": HOOK_LOAD_col,
-    "BIT_DEPTH": BIT_DEPTH_col,
-    "HOLE_DEPTH": HOLE_DEPTH_col,
-    "PUMP_OUTPUT": PUMP_OUTPUT_col,
-    "PUMP_PRESSURE": PUMP_PRESSURE_col,
-    "DIFF_PRESSURE_ORIGINAL": DIFF_PRESSURE_col,
-    "WOB_ORIGINAL": WOB_col,
-    "ROP_ORIGINAL": ROP_col,
-    "ROTARY_RPM": ROTARY_RPM_col,
-    "BIT_RPM": BIT_RPM_col,
-    "ROTARY_TORQUE": ROTARY_TORQUE_col,
-    "BIT_TORQUE": BIT_TORQUE_col,
-    "DEPTH_OF_CUT": DEPTH_OF_CUT_col,
-    "BIT_DIAMETER_IN": BIT_DIAMETER_col,
-    "MSE_TEALE_ORIGINAL": MSE_TOTAL_col,
-    "MSE_HYDRAULIC_ORIGINAL": MSE_DOWNHOLE_col,
+    key: selected_columns[key] for key in column_order if selected_columns[key] is not None
 }
-
-column_mapping = {
-    new_name: old_name
-    for new_name, old_name in column_mapping.items()
-    if old_name is not None
-}
-
 working_df = df[list(column_mapping.values())].copy()
-working_df.columns = list(column_mapping.keys())
+working_df.columns = list(column_mapping)
 
 column_mapping_df = pd.DataFrame([
     {
-        "Canonical column": canonical,
-        "Source column": source,
-        "Mapping status": "mapped" if source is not None else "missing",
+        "Canonical column": key,
+        "Source column": selected_columns[key],
+        "Mapping status": "mapped" if key in column_mapping else "missing",
     }
-    for canonical, source in {
-        "DATE": DATE_col, "TIME": TIME_col,
-        "BLOCK_POSITION": BLOCK_POSITION_col, "HOOK_LOAD": HOOK_LOAD_col,
-        "BIT_DEPTH": BIT_DEPTH_col, "HOLE_DEPTH": HOLE_DEPTH_col,
-        "PUMP_OUTPUT": PUMP_OUTPUT_col, "PUMP_PRESSURE": PUMP_PRESSURE_col,
-        "DIFF_PRESSURE_ORIGINAL": DIFF_PRESSURE_col,
-        "WOB_ORIGINAL": WOB_col, "ROP_ORIGINAL": ROP_col,
-        "ROTARY_RPM": ROTARY_RPM_col, "BIT_RPM": BIT_RPM_col,
-        "ROTARY_TORQUE": ROTARY_TORQUE_col, "BIT_TORQUE": BIT_TORQUE_col,
-        "DEPTH_OF_CUT": DEPTH_OF_CUT_col,
-        "BIT_DIAMETER_IN": BIT_DIAMETER_col,
-        "MSE_TEALE_ORIGINAL": MSE_TOTAL_col,
-        "MSE_HYDRAULIC_ORIGINAL": MSE_DOWNHOLE_col,
-    }.items()
+    for key in column_order
 ])
 
 print("\n=== COLUMN MAPPING TABLE ===")
@@ -424,7 +387,10 @@ print("Rows after timestamp cleaning:", len(working_df))
 # UNIT CONFIRMATION / CONVERSION
 # ============================================================
 
-def ask_choice(prompt, choices, default):
+def ask_choice(prompt, default):
+    choices = RAW_UNITS[prompt]
+    if options:
+        return options["units"].get(prompt, default)
     choice_text = "/".join(choices)
     value = input(f"{prompt} [{choice_text}] (default {default}): ").strip().lower()
     return value if value in choices else default
@@ -432,14 +398,14 @@ def ask_choice(prompt, choices, default):
 
 print("\nConfirm the mapped dataset units.")
 
-depth_unit = ask_choice("Depth unit", ["ft", "m"], "ft")
-hookload_unit = ask_choice("Hook load / WOB unit", ["klbf", "lbf", "tonne"], "klbf")
-torque_unit = ask_choice("Torque unit", ["kftlbf", "ftlbf", "knm"], "kftlbf")
-flow_unit = ask_choice("Flow unit", ["gpm", "lpm"], "gpm")
-pressure_unit = ask_choice("Pressure unit", ["psi", "kpa", "bar"], "psi")
-rop_unit = ask_choice("Recorded ROP unit", ["fthr", "mhr"], "fthr")
-bit_diameter_unit = ask_choice("Mapped bit diameter unit", ["in", "mm"], "in")
-mse_unit = ask_choice("Recorded MSE unit", ["psi", "kpa", "bar", "mpa"], pressure_unit if pressure_unit in {"psi", "kpa", "bar"} else "psi")
+depth_unit = ask_choice("Depth unit", "ft")
+hookload_unit = ask_choice("Hook load / WOB unit", "klbf")
+torque_unit = ask_choice("Torque unit", "kftlbf")
+flow_unit = ask_choice("Flow unit", "gpm")
+pressure_unit = ask_choice("Pressure unit", "psi")
+rop_unit = ask_choice("Recorded ROP unit", "fthr")
+bit_diameter_unit = ask_choice("Mapped bit diameter unit", "in")
+mse_unit = ask_choice("Recorded MSE unit", pressure_unit if pressure_unit in {"psi", "kpa", "bar"} else "psi")
 
 analysis_df = working_df.copy()
 

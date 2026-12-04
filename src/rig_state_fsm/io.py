@@ -30,8 +30,8 @@ def combine_csvs(
 ) -> dict:
     """Chronologically combine CSV/ZIP exports with header and timestamp checks.
 
-    This is streaming and suitable for multi-GB Pason archives. Duplicate
-    timestamps are removed after a stable chronological merge.
+    Reads use chunks; the final chronological merge is in memory.
+    The last row in input order wins for duplicate parsed timestamps.
     """
     sources: list[tuple[Path, str | None]] = []
     for path in inputs:
@@ -48,27 +48,26 @@ def combine_csvs(
     if timestamp not in expected:
         raise ValueError(f"Timestamp column {timestamp!r} not found; columns: {expected}")
     frames = []
-    rows_read = 0
     for path, member in sources:
         columns = _read_header(path, member)
         if columns != expected:
             raise ValueError(f"Header mismatch in {member or path}: {columns}")
         if member is None:
-            iterator = pd.read_csv(path, chunksize=chunksize, low_memory=False)
-            for chunk in iterator:
-                rows_read += len(chunk); frames.append(chunk)
+            with pd.read_csv(path, chunksize=chunksize, low_memory=False) as chunks:
+                frames.extend(chunks)
         else:
             with zipfile.ZipFile(path) as archive, archive.open(member) as stream:
-                for chunk in pd.read_csv(stream, chunksize=chunksize, low_memory=False):
-                    rows_read += len(chunk); frames.append(chunk)
-    data = pd.concat(frames, ignore_index=True)
-    data["__timestamp"] = pd.to_datetime(data[timestamp], errors="coerce", utc=True)
-    invalid = int(data["__timestamp"].isna().sum())
-    data = data.dropna(subset=["__timestamp"]).sort_values("__timestamp", kind="stable")
-    before = len(data)
-    data = data.drop_duplicates("__timestamp", keep="last").drop(columns="__timestamp")
+                with pd.read_csv(stream, chunksize=chunksize, low_memory=False) as chunks:
+                    frames.extend(chunks)
+    data = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=expected)
+    rows_read = len(data)
+    parsed = pd.to_datetime(data[timestamp], format="mixed", errors="coerce", utc=True)
+    invalid = int(parsed.isna().sum())
+    ordered = parsed.dropna().sort_values(kind="stable")
+    unique = ordered[~ordered.duplicated(keep="last")]
+    data = data.loc[unique.index]
     output.parent.mkdir(parents=True, exist_ok=True)
     data.to_csv(output, index=False, quoting=csv.QUOTE_MINIMAL)
     return {"sources": len(sources), "rows_read": rows_read, "invalid_timestamps": invalid,
-            "duplicate_timestamps_removed": before - len(data), "rows_written": len(data)}
+            "duplicate_timestamps_removed": len(ordered) - len(data), "rows_written": len(data)}
 

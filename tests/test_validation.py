@@ -11,3 +11,17 @@ def test_detects_contradiction():
     df = pd.DataFrame({"RigState": ["Trip Out"], "PUMP_ON": [True], "RPM_ON": [False]})
     assert semantic_checks(df)["trip_with_pump"] == 1
 
+
+
+def test_text_booleans_do_not_turn_false_into_true():
+    frame = pd.DataFrame({"RigState": ["Trip-Out", "Reaming"],
+                          "PUMP_ON": [" false ", " TRUE "], "RPM_ON": ["0", "1"]})
+    assert all(value == 0 for value in semantic_checks(frame).values())
+
+
+def test_invalid_boolean_is_reported():
+    import pytest
+
+    frame = pd.DataFrame({"RigState": ["Trip-Out"], "PUMP_ON": ["unknown"], "RPM_ON": [False]})
+    with pytest.raises(ValueError, match="PUMP_ON"):
+        semantic_checks(frame)
