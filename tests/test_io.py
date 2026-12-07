@@ -42,3 +42,24 @@ def test_csv_export_repairs_only_empty_trailing_fields(tmp_path):
     source.write_text("Date,Time\n2021-01-02,00:00:00,extra\n")
     with pytest.raises(ValueError, match="CSV line 2.*Extra fields contain data"):
         read_csv_export(source)
+
+
+def test_forge_memo_commas_preserve_timestamp_and_sensor_values(tmp_path):
+    import pytest
+    from rig_state_fsm.io import read_csv_export
+
+    source = tmp_path / "forge.csv"
+    source.write_text(
+        'ROP,YYYY/MM/DD,HH:MM:SS,Memos\n'
+        '25,2021/06/28,01:38:40,\n'
+        '26,2021/06/28,01:38:50,first,second\n'
+        '27,2021/06/28,01:39:00,"already,quoted"\n'
+    )
+    with pytest.warns(UserWarning, match="trailing Memos"):
+        frame = read_csv_export(source)
+    assert frame["ROP"].tolist() == [25, 26, 27]
+    assert frame["HH:MM:SS"].tolist() == ["01:38:40", "01:38:50", "01:39:00"]
+    assert frame["Memos"].iloc[1:].tolist() == ["first,second", "already,quoted"]
+    source.write_text("ROP,YYYY/MM/DD,HH:MM:SS,Memos\n25,26,2021/06/28,01:38:50,note\n")
+    with pytest.raises(ValueError, match="CSV line 2"):
+        read_csv_export(source)

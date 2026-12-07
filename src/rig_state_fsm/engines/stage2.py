@@ -529,7 +529,7 @@ def sort_deduplicate_resample(
         ).total_seconds() if len(out) > 1 else 0.0
         estimated_rows = int(span_seconds / max(interval_seconds, 1e-9)) + 1
         if estimated_rows <= max(len(out) * 5, len(out) + 1000):
-            out = out.set_index("TIMESTAMP").resample(applied_rule).asfreq().reset_index()
+            out = out.set_index("TIMESTAMP").resample(applied_rule, origin="start").asfreq().reset_index()
         else:
             applied_rule = None
 

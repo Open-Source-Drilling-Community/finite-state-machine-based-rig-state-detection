@@ -36,6 +36,7 @@ REPORTS = {
     "labels": ("fsm", LABELS, "text/csv; charset=utf-8"),
     "intervals": ("fsm", "fsm_state_intervals_corrected.csv", "text/csv; charset=utf-8"),
     "qc": ("stage2", "stage2_handoff_readiness.csv", "text/csv; charset=utf-8"),
+    "sampling": ("stage2", "stage2_sort_resample_qc.csv", "text/csv; charset=utf-8"),
     "archive": ("", "reports.zip", "application/zip"),
 }
 
@@ -64,7 +65,8 @@ def analyze(options: dict, run_dir: Path) -> dict:
         if not isinstance(columns, dict) or not isinstance(units, dict) or not isinstance(sections, list):
             raise ValueError("Provide a channel mapping, units and a list of bit sections.")
         frame = prepare_raw(input_path, run_dir / "stage1", columns=columns, units=units,
-                            bit_diameter=options.get("diameter"), bit_sections=sections)
+                            bit_diameter=options.get("diameter"), bit_sections=sections,
+                            allow_missing_bit_diameter=True)
     else:
         frame = read_table(input_path)
     if frame.empty:
@@ -79,9 +81,9 @@ def analyze(options: dict, run_dir: Path) -> dict:
         checks = reports["handoff_readiness"]
         if checks.iloc[-1]["status"] != "READY FOR FSM":
             failed = checks.loc[checks["status"].eq("FAIL"), "check"].tolist()
-            return {"status": "review", "failed": failed, "reports": ["qc"]}
+            return {"status": "review", "failed": failed, "reports": ["qc", "sampling"]}
 
-    classify_frame(frame, run_dir / "fsm", well)
+    classify_frame(frame, run_dir / "fsm", well, native_sampling=options.get("sampling") == "native")
     counts = pd.read_csv(run_dir / "fsm" / STATE_COUNTS)
     with tempfile.TemporaryDirectory() as bundle_dir:
         for stage in ("stage1", "stage2", "fsm"):

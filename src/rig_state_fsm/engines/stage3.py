@@ -28,7 +28,7 @@ OUTPUT_DIR = Path(globals().get("fsm_output_dir", os.environ.get("FSM_OUTPUT_DIR
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Critical memory controls
-FSM_RESAMPLE_RULE = "10s"          # Use "5s" for more detail, None for full resolution only on strong computer
+FSM_RESAMPLE_RULE = globals().get("fsm_resample_rule", "10s")
 PLOT_ACTIVE_MAX_POINTS = 12000
 PLOT_OVERLAY_MAX_POINTS = 18000
 SHOW_PLOTS_IN_NOTEBOOK = False     # Keep False to avoid browser/RAM crash in Jupyter

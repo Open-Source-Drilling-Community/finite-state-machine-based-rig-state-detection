@@ -31,7 +31,7 @@ The workbench processes files in the local Python process and binds to the loopb
 
 Stage 1 removes embedded unit rows, builds the timestamp, sorts samples, and keeps the first row for duplicate timestamps. It retains recorded channels and calculates WOB from a hook-load reference, ROP from depth advance over elapsed time, and differential pressure relative to a pump-pressure reference. Reference conditions in the actual data determine the coverage of these estimates. For example, an export without a usable off-bottom pressure reference may need a recorded differential-pressure channel to pass Stage 2.
 
-The bit program covers measured hole depth. A positive mapped bit-diameter value takes priority when that channel has sufficient coverage. Stage 1 otherwise uses the verified section schedule or explicit fallback. Classical Teale MSE combines axial and rotary terms. The hydraulic variant adds a hydraulic contribution. Low ROP and physically invalid inputs are screened before reporting MSE.
+The bit program covers measured hole depth. The browser allows classification without a bit program and leaves calculated MSE missing wherever bit size is unavailable. A positive mapped bit-diameter value takes priority when that channel has sufficient coverage. Stage 1 otherwise uses the verified section schedule or explicit fallback. Classical Teale MSE combines axial and rotary terms. The hydraulic variant adds a hydraulic contribution. Low ROP and physically invalid inputs are screened before reporting MSE.
 
 ### Stage 2 · Cleaning and quality checks
 
@@ -56,7 +56,7 @@ Stage 3 reads the canonical columns below. `FSM_INPUT_VALID` acknowledges the qu
 
 ### Stage 3 · Classification and interpretation
 
-The released engine resamples Stage 2 measurements to 10-second bins by default. It smooths signals, derives movement and activity indicators, applies deterministic candidate masks, evaluates connection and movement episodes, reconciles movement states with pump and rotation semantics, and smooths eligible short state groups. Refer to `src/rig_state_fsm/engines/stage3.py` and `fsm_thresholds_corrected.csv` for the executed thresholds. The thesis describes the broader transition and persistence methodology. Use the engine and the exported threshold report as the reference for this revision.
+Stage 2 infers the sampling interval from the timestamps and aligns its grid to the first observation. The browser defaults to 10-second Stage 3 bins. Select **Keep source interval** to bypass Stage 3 aggregation and classify at the Stage 2 interval. It smooths signals, derives movement and activity indicators, applies deterministic candidate masks, evaluates connection and movement episodes, reconciles movement states with pump and rotation semantics, and smooths eligible short state groups. Refer to `src/rig_state_fsm/engines/stage3.py` and `fsm_thresholds_corrected.csv` for the executed thresholds. The thesis describes the broader transition and persistence methodology. Use the engine and the exported threshold report as the reference for this revision.
 
 | State family | Output labels | Evidence used by the rules |
 | --- | --- | --- |

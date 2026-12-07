@@ -26,7 +26,7 @@ def read_table(input_path: Path) -> pd.DataFrame:
     raise ValueError("Input must be a CSV or Parquet file.")
 
 
-def prepare_raw(input_path, output_dir, *, columns, units, bit_diameter=None, bit_sections=()):
+def prepare_raw(input_path, output_dir, *, columns, units, bit_diameter=None, bit_sections=(), allow_missing_bit_diameter=False):
     """Run Stage 1 on a raw CSV with explicit channel and unit selections."""
     if set(columns) - RAW_CHANNELS.keys() or set(units) - RAW_UNITS.keys():
         raise ValueError("Unrecognized raw channel or unit setting.")
@@ -62,6 +62,7 @@ def prepare_raw(input_path, output_dir, *, columns, units, bit_diameter=None, bi
         "units": units,
         "sections": sections,
         "diameter": bit_diameter,
+        "allow_missing_bit_diameter": allow_missing_bit_diameter,
     }
     result = runpy.run_path(str(ENGINE_ROOT / "stage1.py"), init_globals={"stage1_options": options})
     return result["stage1_df"]
@@ -80,9 +81,11 @@ def preprocess(input_path: Path, output_dir: Path, selection_mode: str = "automa
     return {"processed_df": frame, "reports": reports}
 
 
-def classify_frame(frame: pd.DataFrame, output_dir: Path, well_name: str | None = None):
+def classify_frame(frame: pd.DataFrame, output_dir: Path, well_name: str | None = None, *, native_sampling=False):
     """Run Stage 3 with per-call inputs and write the classification artifacts."""
     options = {"processed_df": frame, "fsm_output_dir": Path(output_dir).resolve()}
+    if native_sampling:
+        options["fsm_resample_rule"] = None
     if well_name:
         options["fsm_well_name"] = well_name
     return runpy.run_path(str(ENGINE_ROOT / "stage3.py"), init_globals=options)

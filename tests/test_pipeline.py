@@ -53,7 +53,7 @@ def test_quality_gate_keeps_report_for_inspection(tmp_path):
         "columns": {column: column for column in frame}, "units": EXAMPLE_UNITS,
     }, tmp_path)
     assert result == {
-        "status": "review", "failed": ["FSM valid-row coverage"], "reports": ["qc"],
+        "status": "review", "failed": ["FSM valid-row coverage"], "reports": ["qc", "sampling"],
     }
     assert (tmp_path / "stage2/stage2_handoff_readiness.csv").is_file()
     assert not (tmp_path / "fsm").exists()
@@ -164,3 +164,18 @@ def test_raw_date_and_clock_preserve_midnight_transition(tmp_path):
     columns["DATE"] = "YYYY/MM/DD"
     result = prepare_raw(source, tmp_path / "stage1", columns=columns, units=EXAMPLE_UNITS)
     assert result["TIMESTAMP"].tolist() == times.tolist()
+
+
+@pytest.mark.parametrize("seconds", [1, 2, 3, 5, 10])
+def test_native_sampling_preserves_offset_timestamps(example_run, tmp_path, seconds):
+    from rig_state_fsm.engines.stage2 import PreprocessConfig, sort_deduplicate_resample
+
+    root, _ = example_run
+    frame = pd.read_csv(root / "stage2/stage2_processed_fsm_ready.csv", nrows=30)
+    times = pd.date_range("2021-06-28 00:00:01", periods=len(frame), freq=f"{seconds}s")
+    frame["TIMESTAMP"] = times
+    processed, _ = sort_deduplicate_resample(frame, PreprocessConfig())
+    assert processed["TIMESTAMP"].tolist() == times.tolist()
+    assert processed["BIT_DEPTH_FSM_FT"].notna().all()
+    result = classify_frame(processed, tmp_path, native_sampling=True)
+    assert result["state_counts"]["Count"].sum() == len(times)

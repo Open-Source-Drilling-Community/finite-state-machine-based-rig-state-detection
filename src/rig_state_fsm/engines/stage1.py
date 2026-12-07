@@ -127,7 +127,17 @@ if file_path is None:
 print("\nUsing file:")
 print(file_path)
 
-df = read_csv_export(file_path)
+if options:
+    import csv
+    with file_path.open(encoding="utf-8-sig", newline="") as source:
+        header = next(csv.reader(source), [])
+    mapped = list(dict.fromkeys(value for value in options["columns"].values() if value))
+    missing = sorted(set(mapped) - set(header))
+    if missing:
+        raise ValueError(f"Mapped channels missing from CSV: {', '.join(missing)}")
+    df = read_csv_export(file_path, columns=mapped)
+else:
+    df = read_csv_export(file_path)
 if df.empty:
     raise ValueError("The CSV contains column headers but no data rows.")
 all_cols = list(df.columns)
@@ -663,7 +673,7 @@ if missing_diameter.any() and DEFAULT_BIT_DIAMETER_IN is not None:
     )
 
 missing_diameter = analysis_df["BIT_DIAMETER_IN"].isna() | analysis_df["BIT_DIAMETER_IN"].le(0)
-if missing_diameter.any():
+if missing_diameter.any() and not (options and options["allow_missing_bit_diameter"]):
     if options:
         raise ValueError(
             "Bit diameter is missing for some depths. Map the bit-size channel, enter verified "
