@@ -26,7 +26,7 @@ main{max-width:1080px;margin:-1.25rem auto 3rem;padding:0 1rem;display:grid;gap:
 <div class="field"><label for="file">CSV file</label><input type="file" id="file" accept=".csv,text/csv" required aria-describedby="file-help"><br><small id="file-help">UTF-8 CSV. Files are processed on this computer. Large files may take longer.</small></div>
 <div id="raw-settings" hidden>
 <h3>Channel mapping</h3>
-<p class="muted">Stage 1 builds timestamps from these raw columns. For an export with HH:MM:SS, confirm the source date column too. Stage 2 then cleans and checks the data.</p>
+<p class="muted">Type in a channel’s search box to filter its list, then select the source column. Stage 1 builds timestamps from the raw columns. For an export with HH:MM:SS, confirm the source date column too. Stage 2 then cleans and checks the data.</p>
 <div id="required" class="grid"></div>
 <details><summary>Optional channels</summary><div id="optional" class="grid"></div></details>
 <h3>Source units</h3>
@@ -58,7 +58,7 @@ const aliases = {
   BIT_DEPTH:["DBTM","BDEP"], HOLE_DEPTH:["DMEA","MD"], BLOCK_POSITION:["BPOS"],
   HOOK_LOAD:["HKLD","HKLA"], ROTARY_RPM:["RPMA","RPM"], ROTARY_TORQUE:["TQA"],
   PUMP_OUTPUT:["MFIA","Flow In"], PUMP_PRESSURE:["SPPA","SPP","Standpipe Pressure"],
-  WOB_ORIGINAL:["WOBA","WOB"], ROP_ORIGINAL:["ROPA","ROP"],
+  WOB_ORIGINAL:["WOBA","WOB"], ROP_ORIGINAL:["ROPA","ROP","Rate of Penetration","Penetration Rate"],
   DIFF_PRESSURE_ORIGINAL:["DP","Differential Pressure"], BIT_DIAMETER_IN:["Bit Diameter","Bit Size"]
 };
 let selectedFile = null;
@@ -92,6 +92,47 @@ function selectField(parent, key, label, values, chosen) {
   select.value = chosen;
   control.append(select);
   parent.append(control);
+}
+function normalizeHeader(value) {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+function headerWithoutUnit(value) {
+  return value.replace(/\s*\([^()]*\)\s*$/, "");
+}
+function isAlias(column, terms) {
+  return terms.includes(normalizeHeader(column)) || terms.includes(normalizeHeader(headerWithoutUnit(column)));
+}
+function addSearch(control, key, label, columns) {
+  const select = control.querySelector("select");
+  const search = document.createElement("input");
+  search.type = "search";
+  search.autocomplete = "off";
+  search.placeholder = "Search CSV columns";
+  search.setAttribute("aria-label", "Search columns for " + label);
+  const count = document.createElement("small");
+  count.setAttribute("aria-live", "polite");
+  const terms = [key, ...(aliases[key] || [])].map(normalizeHeader);
+  search.addEventListener("input", () => {
+    const selected = select.value;
+    const query = normalizeHeader(search.value);
+    const matching = columns.filter(column => !query ||
+      normalizeHeader(column).includes(query) ||
+      (isAlias(column, terms) && terms.some(term => term.includes(query))));
+    const priority = column => Number(isAlias(column, terms)) * 2 +
+      Number(normalizeHeader(column).startsWith(query));
+    if (query) matching.sort((a, b) => priority(b) - priority(a));
+    const options = [new Option("— Unmapped —", "")];
+    if (selected && !matching.includes(selected)) {
+      options.push(new Option(selected + " (current selection)", selected));
+    }
+    options.push(...matching.map(column => new Option(column, column)));
+    select.replaceChildren(...options);
+    select.value = selected;
+    count.textContent = query ? matching.length + (matching.length === 1 ? " matching column" : " matching columns") : "";
+  });
+  select.id = "channel-" + key.toLowerCase();
+  control.htmlFor = select.id;
+  control.after(search, select, count);
 }
 function verifyTorqueUnit(reset=false) {
   const torque = document.querySelector('select[data-key="ROTARY_TORQUE"]');
@@ -128,14 +169,16 @@ get("file").addEventListener("change", async event => {
     if (event.target.files[0] !== file) return;
     const columns = headerColumns(text.replace(/^\uFEFF/, ""));
     if (!file.size) throw Error("Choose a nonempty CSV file.");
-    const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, "");
     for (const id of ["required", "optional", "units"]) get(id).replaceChildren();
     for (const [key, label] of Object.entries(fields.channels)) {
-      const preferred = [key, ...(aliases[key] || [])].map(normalize);
-      const guess = preferred.map(alias => columns.find(column => normalize(column) === alias)).find(Boolean) || "";
+      const preferred = [key, ...(aliases[key] || [])].map(normalizeHeader);
+      const guess = preferred.map(alias => columns.find(column => isAlias(column, [alias]))).find(Boolean) || "";
       const group = key === "DATE" || fields.required.includes(key) ? "required" : "optional";
       const caption = key === "TIME" ? "Source time or date/time column" : key === "DATE" ? "Source date (for separate date and time)" : label;
-      selectField(get(group), key, caption, ["", ...columns], guess);
+      const field = document.createElement("div");
+      selectField(field, key, caption, ["", ...columns], guess);
+      addSearch(field.firstElementChild, key, caption, columns.filter(Boolean));
+      get(group).append(field);
     }
     for (const [key, choices] of Object.entries(fields.units)) selectField(get("units"), key, key, key === "Torque unit" ? ["", ...choices] : choices, choices[0]);
     verifyTorqueUnit(true);
