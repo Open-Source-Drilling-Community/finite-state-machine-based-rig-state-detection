@@ -19,6 +19,7 @@ import pandas as pd
 
 from .channels import RAW_CHANNELS, RAW_UNITS, REQUIRED_CHANNELS
 from .example import EXAMPLE_UNITS, example_frame
+from .replay import MANIFEST, write_manifest
 from .runner import DASHBOARD_FILENAME, classify_frame, prepare_raw, preprocess_frame, read_table
 
 TRANSFER_CHUNK_BYTES = 1024 * 1024
@@ -37,6 +38,7 @@ REPORTS = {
     "intervals": ("fsm", "fsm_state_intervals_corrected.csv", "text/csv; charset=utf-8"),
     "qc": ("stage2", "stage2_handoff_readiness.csv", "text/csv; charset=utf-8"),
     "sampling": ("stage2", "stage2_sort_resample_qc.csv", "text/csv; charset=utf-8"),
+    "manifest": ("", MANIFEST, "application/json"),
     "archive": ("", "reports.zip", "application/zip"),
 }
 
@@ -72,6 +74,10 @@ def analyze(options: dict, run_dir: Path) -> dict:
     if frame.empty:
         raise ValueError("The CSV contains column headers but no data rows.")
 
+    settings = {"mode": mode, "well": well, "exploratory": options.get("exploratory") is True}
+    if mode == "raw":
+        settings.update(columns=columns, units=units, sections=sections, diameter=options.get("diameter"))
+
     interval = None
     failed_checks = []
     if mode == "stage2":
@@ -88,25 +94,32 @@ def analyze(options: dict, run_dir: Path) -> dict:
             failed = checks.loc[checks["status"].eq("FAIL"), ["check", "value", "criterion"]]
             failed_checks = failed.to_dict("records")
             if options.get("exploratory") is not True:
-                return {"status": "review", "checks": failed_checks, "interval": interval,
-                        "reports": ["qc", "sampling"]}
+                result = {"status": "review", "checks": failed_checks, "interval": interval}
+                write_manifest(run_dir, input_path, settings, result)
+                return {**result, "reports": ["qc", "sampling", "manifest"]}
 
     classification_name = f"{well} (exploratory, Stage 2 QC flagged)" if failed_checks else well
     classification = classify_frame(frame, run_dir / "fsm", classification_name, native_sampling=True)
     if mode == "stage2" and len(classification["df"]) > 1:
         interval = float(classification["med_dt"])
     counts = pd.read_csv(run_dir / "fsm" / STATE_COUNTS)
+    result = {
+        "status": "exploratory" if failed_checks else "complete",
+        "well": classification_name, "checks": failed_checks, "samples": int(counts["Count"].sum()),
+        "states": counts.to_dict("records"), "interval": interval,
+    }
+    write_manifest(run_dir, input_path, settings, result)
     with tempfile.TemporaryDirectory() as bundle_dir:
+        shutil.copyfile(run_dir / MANIFEST, Path(bundle_dir) / MANIFEST)
         for stage in ("stage1", "stage2", "fsm"):
             if (run_dir / stage).is_dir():
                 shutil.copytree(run_dir / stage, Path(bundle_dir) / stage)
         shutil.make_archive(str(run_dir / "reports"), "zip", bundle_dir)
     return {
-        "status": "exploratory" if failed_checks else "complete",
-        "well": classification_name, "checks": failed_checks, "samples": int(counts["Count"].sum()),
-        "states": counts.to_dict("records"), "interval": interval,
+        **result,
         "reports": [key for key, (stage, name, _) in REPORTS.items() if (run_dir / stage / name).is_file()],
     }
+
 
 
 class WorkbenchHandler(BaseHTTPRequestHandler):

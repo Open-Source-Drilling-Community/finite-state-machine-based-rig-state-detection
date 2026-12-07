@@ -118,3 +118,15 @@ The file-based `preprocess` and `classify` functions accept CSV and optional Par
 Run `python -m pytest -q` after installing `.[test]`. The suite uses synthetic measurements to verify the full workflow, deterministic example counts, CSV round trips, invalid-row behavior, data gaps, bit program and unit handling, and semantic checks. Field validation requires authorized well data and independent DDR or manually reviewed time intervals. Record the Git commit, source hash, sample interval, source units, bit schedule, QC results, and threshold report. Compare per-state and event-level results separately when the reference labels have coarser timestamps than the FSM outputs.
 
 See the [78B-32 pilot validation](forge-validation.md) for a field example using the original export and documented DDR intervals.
+
+### Replay a saved run
+
+The workbench includes a **Run manifest** in the results and the report ZIP. It records the input CSV SHA-256, source fingerprints, Python and dependency versions, channel mapping, units, bit program, exploratory choice, detected interval, and quality findings. The original CSV is a separate input.
+
+From the same software and Python environment, replay a saved run into a new directory:
+
+```bash
+python -m rig_state_fsm.replay run-manifest.json original-edr.csv --output outputs/replay
+```
+
+Replay verifies the input hash and software fingerprints before running, then checks the result summary and labeled CSV hash against the saved run. The fingerprints cover the default processing and QC rules in the implementation. When comparing wells, keep the implementation fixed, change only the site-specific input settings, and report usable coverage alongside agreement against the site's documented operations.

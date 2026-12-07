@@ -53,7 +53,7 @@ def test_quality_gate_keeps_report_for_inspection(tmp_path):
     }, tmp_path)
     assert result["status"] == "review"
     assert result["interval"] == 1
-    assert result["reports"] == ["qc", "sampling"]
+    assert result["reports"] == ["qc", "sampling", "manifest"]
     check, = result["checks"]
     assert check["check"] == "FSM valid-row coverage"
     assert check["value"] < 95
@@ -211,3 +211,21 @@ def test_exploratory_run_keeps_failed_checks_and_excludes_invalid_rows(tmp_path)
     assert 0 < result["samples"] < len(frame)
     assert any(check["check"] == "FSM valid-row coverage" for check in result["checks"])
     assert {"qc", "dashboard", "archive"} <= set(result["reports"])
+
+
+def test_saved_manifest_replays_labels_and_rejects_wrong_input(example_run, tmp_path):
+    from rig_state_fsm.replay import replay
+
+    root, _ = example_run
+    source = root / "stage2/stage2_processed_fsm_ready.csv"
+    original = tmp_path / "original"
+    original.mkdir()
+    (original / "input.csv").write_bytes(source.read_bytes())
+    analyze({"mode": "stage2"}, original)
+    manifest = original / "run-manifest.json"
+    output = tmp_path / "replay"
+    replay(manifest, source, output)
+    labels = Path("fsm/fsm_labeled_compact_corrected.csv")
+    assert (original / labels).read_bytes() == (output / labels).read_bytes()
+    with pytest.raises(ValueError, match="does not match"):
+        replay(manifest, manifest, tmp_path / "bad")
