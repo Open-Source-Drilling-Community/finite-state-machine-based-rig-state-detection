@@ -56,7 +56,7 @@ Stage 3 reads the canonical columns below. `FSM_INPUT_VALID` acknowledges the qu
 
 ### Stage 3 · Classification and interpretation
 
-Stage 2 infers the sampling interval from the timestamps and aligns its grid to the first observation. The browser defaults to 10-second Stage 3 bins. Select **Keep source interval** to bypass Stage 3 aggregation and classify at the Stage 2 interval. It smooths signals, derives movement and activity indicators, applies deterministic candidate masks, evaluates connection and movement episodes, reconciles movement states with pump and rotation semantics, and smooths eligible short state groups. Refer to `src/rig_state_fsm/engines/stage3.py` and `fsm_thresholds_corrected.csv` for the executed thresholds. The thesis describes the broader transition and persistence methodology. Use the engine and the exported threshold report as the reference for this revision.
+Stage 2 infers the sampling interval from the timestamps and aligns its grid to the first observation. The browser classifies at the Stage 2 interval automatically and shows the detected interval with the results. It smooths signals, derives movement and activity indicators, applies deterministic candidate masks, evaluates connection and movement episodes, reconciles movement states with pump and rotation semantics, and smooths eligible short state groups. Refer to `src/rig_state_fsm/engines/stage3.py` and `fsm_thresholds_corrected.csv` for the executed thresholds. The thesis describes the broader transition and persistence methodology. Use the engine and the exported threshold report as the reference for this revision.
 
 | State family | Output labels | Evidence used by the rules |
 | --- | --- | --- |

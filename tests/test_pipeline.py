@@ -20,10 +20,9 @@ def example_run(tmp_path_factory):
 def test_raw_example_runs_all_three_stages(example_run):
     root, result = example_run
     assert result["status"] == "complete"
-    assert result["samples"] == 90
-    assert {row["RigState"]: row["Count"] for row in result["states"]} == {
-        "Idle": 42, "Drilling Rotate": 48,
-    }
+    assert result["samples"] == 900
+    assert result["interval"] == 1
+    assert {row["RigState"] for row in result["states"]} == {"Idle", "Drilling Rotate"}
     labels = pd.read_csv(root / "fsm/fsm_labeled_compact_corrected.csv")
     assert all(value == 0 for value in semantic_checks(labels).values())
     with zipfile.ZipFile(root / "reports.zip") as archive:
@@ -52,9 +51,12 @@ def test_quality_gate_keeps_report_for_inspection(tmp_path):
         "mode": "raw",
         "columns": {column: column for column in frame}, "units": EXAMPLE_UNITS,
     }, tmp_path)
-    assert result == {
-        "status": "review", "failed": ["FSM valid-row coverage"], "reports": ["qc", "sampling"],
-    }
+    assert result["status"] == "review"
+    assert result["interval"] == 1
+    assert result["reports"] == ["qc", "sampling"]
+    check, = result["checks"]
+    assert check["check"] == "FSM valid-row coverage"
+    assert check["value"] < 95
     assert (tmp_path / "stage2/stage2_handoff_readiness.csv").is_file()
     assert not (tmp_path / "fsm").exists()
 

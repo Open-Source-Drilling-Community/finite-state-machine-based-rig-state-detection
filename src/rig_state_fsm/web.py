@@ -72,18 +72,25 @@ def analyze(options: dict, run_dir: Path) -> dict:
     if frame.empty:
         raise ValueError("The CSV contains column headers but no data rows.")
 
+    interval = None
     if mode == "stage2":
         missing = READY_COLUMNS - set(frame.columns)
         if missing:
             raise ValueError(f"Stage-2 CSV is missing: {', '.join(sorted(missing))}.")
     else:
         frame, reports = preprocess_frame(frame, run_dir / "stage2", html=False)
+        observed = reports["sort_resample_qc"].iloc[0]["observed_median_sample_interval_sec"]
+        if pd.notna(observed):
+            interval = float(observed)
         checks = reports["handoff_readiness"]
         if checks.iloc[-1]["status"] != "READY FOR FSM":
-            failed = checks.loc[checks["status"].eq("FAIL"), "check"].tolist()
-            return {"status": "review", "failed": failed, "reports": ["qc", "sampling"]}
+            failed = checks.loc[checks["status"].eq("FAIL"), ["check", "value", "criterion"]]
+            return {"status": "review", "checks": failed.to_dict("records"), "interval": interval,
+                    "reports": ["qc", "sampling"]}
 
-    classify_frame(frame, run_dir / "fsm", well, native_sampling=options.get("sampling") == "native")
+    classification = classify_frame(frame, run_dir / "fsm", well, native_sampling=True)
+    if mode == "stage2" and len(classification["df"]) > 1:
+        interval = float(classification["med_dt"])
     counts = pd.read_csv(run_dir / "fsm" / STATE_COUNTS)
     with tempfile.TemporaryDirectory() as bundle_dir:
         for stage in ("stage1", "stage2", "fsm"):
@@ -92,7 +99,7 @@ def analyze(options: dict, run_dir: Path) -> dict:
         shutil.make_archive(str(run_dir / "reports"), "zip", bundle_dir)
     return {
         "status": "complete", "well": well, "samples": int(counts["Count"].sum()),
-        "states": counts.to_dict("records"),
+        "states": counts.to_dict("records"), "interval": interval,
         "reports": [key for key, (stage, name, _) in REPORTS.items() if (run_dir / stage / name).is_file()],
     }
 
