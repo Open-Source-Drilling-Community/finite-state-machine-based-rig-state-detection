@@ -37,7 +37,7 @@ The bit program covers measured hole depth. The browser allows classification wi
 
 Stage 2 standardizes channel aliases, parses timestamps, deduplicates and by default infers the sampling interval for resampling. It replaces sentinels, filters out-of-range readings, handles short missing intervals, and checks isolated spikes. It compares recorded and calculated channels before selecting final WOB, ROP, differential pressure, and MSE inputs. Automatic source selection is the default in the workbench. Use the CLI to request original, calculated, or interactive selection.
 
-The FSM handoff report checks timestamp parsing, unit detection, critical residual spikes, logical consistency, and valid-row coverage. The browser stops when a blocking check fails and offers the QC CSV. Inspect `stage2_detected_units.json`, the column mapping, coverage, and corresponding QC reports when diagnosing a handoff. The default valid-row coverage threshold is 95%.
+The FSM handoff report checks timestamp parsing, unit detection, critical residual spikes, logical consistency, and valid-row coverage. The browser stops when a blocking check fails and offers the QC CSV. Select **Classify usable rows if Stage 2 flags the file** for an exploratory run with the same quality checks and their results preserved. The classifier excludes invalid rows. Inspect `stage2_detected_units.json`, the column mapping, coverage, and corresponding QC reports when diagnosing a handoff. The default valid-row coverage threshold is 95%.
 
 Stage 3 reads the canonical columns below. `FSM_INPUT_VALID` acknowledges the quality status for each timestamp. The browser requires that column. The library also supports earlier files that lack it through compatibility mode.
 
@@ -116,3 +116,5 @@ The file-based `preprocess` and `classify` functions accept CSV and optional Par
 ## Validation and reproducibility
 
 Run `python -m pytest -q` after installing `.[test]`. The suite uses synthetic measurements to verify the full workflow, deterministic example counts, CSV round trips, invalid-row behavior, data gaps, bit program and unit handling, and semantic checks. Field validation requires authorized well data and independent DDR or manually reviewed time intervals. Record the Git commit, source hash, sample interval, source units, bit schedule, QC results, and threshold report. Compare per-state and event-level results separately when the reference labels have coarser timestamps than the FSM outputs.
+
+See the [78B-32 pilot validation](forge-validation.md) for a field example using the original export and documented DDR intervals.

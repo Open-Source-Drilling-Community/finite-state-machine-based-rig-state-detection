@@ -397,9 +397,11 @@ display(threshold_report)
 off_bottom = ~df["ON_BOTTOM"]
 low_wob_rop = (~df["WOB_ON"]) & (~df["ROP_ON"])
 
-# Drilling first: on bottom, pump on, and cutting/advancing evidence.
-drilling_rotate = df["ON_BOTTOM"] & df["PUMP_ON"] & df["RPM_ON"] & (df["WOB_ON"] | df["ROP_ON"] | df["HOLE_ADVANCING"])
-drilling_slide = df["ON_BOTTOM"] & df["PUMP_ON"] & (~df["RPM_ON"]) & (df["WOB_ON"] | df["ROP_ON"] | df["HOLE_ADVANCING"])
+# Static weight on bit can persist during circulation at bottom.
+cutting = df["ROP_ON"] | df["HOLE_ADVANCING"]
+drilling_at_bottom = df["ON_BOTTOM"] & df["PUMP_ON"] & cutting
+drilling_rotate = drilling_at_bottom & df["RPM_ON"]
+drilling_slide = drilling_at_bottom & ~df["RPM_ON"]
 
 # Off-bottom movement states.
 reaming = off_bottom & df["PUMP_ON"] & df["RPM_ON"] & df["BIT_MOVING_DOWN"]
@@ -923,7 +925,7 @@ def reconcile_movement_semantics(frame):
     # required systems are inconsistent with the current measurements.
     transition_inherited = inherited_movement & (~actual_movement)
     drilling_evidence = frame["ON_BOTTOM"] & (
-        frame["WOB_ON"] | frame["ROP_ON"] | frame["HOLE_ADVANCING"]
+        frame["ROP_ON"] | frame["HOLE_ADVANCING"]
     )
     frame.loc[
         transition_inherited & frame["PUMP_ON"] & frame["RPM_ON"] & drilling_evidence,

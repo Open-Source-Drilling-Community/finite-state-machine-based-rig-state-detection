@@ -181,3 +181,33 @@ def test_native_sampling_preserves_offset_timestamps(example_run, tmp_path, seco
     assert processed["BIT_DEPTH_FSM_FT"].notna().all()
     result = classify_frame(processed, tmp_path, native_sampling=True)
     assert result["state_counts"]["Count"].sum() == len(times)
+
+
+def test_weight_on_bit_alone_does_not_turn_circulation_into_drilling(example_run, tmp_path):
+    root, _ = example_run
+    frame = pd.read_csv(root / "stage2/stage2_processed_fsm_ready.csv", nrows=120)
+    frame["HOLE_DEPTH_FSM_FT"] = 2699.7
+    frame["BIT_DEPTH_FSM_FT"] = 2697.7
+    frame["WOB_FSM_KLBF"] = 5.5
+    frame["ROP_FSM_FT_HR"] = 0
+    frame["PUMP_OUTPUT_FSM_GPM"] = 497.6
+    frame["PUMP_PRESSURE_FSM_PSI"] = 1000
+    frame["ROTARY_RPM_FSM_INPUT"] = 20
+    result = classify_frame(frame, tmp_path, native_sampling=True)
+    assert result["state_counts"]["RigState"].tolist() == ["Rotate + Circulate"]
+
+
+def test_exploratory_run_keeps_failed_checks_and_excludes_invalid_rows(tmp_path):
+    frame = example_frame().drop(columns="DIFF_PRESSURE_ORIGINAL")
+    frame.to_csv(tmp_path / "input.csv", index=False)
+    result = analyze({
+        "mode": "raw",
+        "exploratory": True,
+        "columns": {column: column for column in frame},
+        "units": EXAMPLE_UNITS,
+    }, tmp_path)
+    assert result["status"] == "exploratory"
+    assert "Stage 2 QC flagged" in result["well"]
+    assert 0 < result["samples"] < len(frame)
+    assert any(check["check"] == "FSM valid-row coverage" for check in result["checks"])
+    assert {"qc", "dashboard", "archive"} <= set(result["reports"])

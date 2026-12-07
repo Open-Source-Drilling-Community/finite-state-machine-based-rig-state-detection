@@ -40,6 +40,7 @@ main{max-width:1080px;margin:-1.25rem auto 3rem;padding:0 1rem;display:grid;gap:
 <div class="field footnote"><label for="diameter">Fallback diameter (in)</label><input id="diameter" type="number" min="0.0001" step="any"></div>
 </details>
 </div>
+<div class="field"><label><input type="checkbox" id="exploratory"> Classify usable rows if Stage 2 flags the file</label><small>Exploratory outputs retain the QC report. Invalid rows are excluded.</small></div>
 <div class="actions"><button type="submit" id="run">Run classification</button><button type="button" class="secondary" id="example">Try synthetic example</button></div>
 </form>
 </section>
@@ -218,7 +219,7 @@ async function analyze(mode) {
   get("outputs").hidden = true;
   showStatus("Processing well data…");
   try {
-    const options = {mode, well:get("well").value.trim(), };
+    const options = {mode, well:get("well").value.trim(), exploratory:get("exploratory").checked};
     if (mode === "raw") {
       options.columns = values("#required select, #optional select");
       options.units = values("#units select");
@@ -254,16 +255,20 @@ async function analyze(mode) {
       : "";
     const checks = get("quality-checks");
     checks.replaceChildren();
-    checks.hidden = result.status !== "review";
+    checks.hidden = !result.checks?.length;
     if (result.status === "review") {
       showStatus("CSV imported. Stage 2 quality checks need review before classification.", true);
-      for (const check of result.checks) {
-        const item = document.createElement("li");
-        const value = check.check === "FSM valid-row coverage" ? Number(check.value).toFixed(2) + "%" : check.value;
-        item.textContent = check.check + ": " + value + " (required: " + check.criterion + ")";
-        checks.append(item);
-      }
-    } else showStatus(result.samples.toLocaleString() + " classified samples.");
+    } else if (result.status === "exploratory") {
+      showStatus(result.samples.toLocaleString() + " exploratory classifications. Review the failed Stage 2 checks.", true);
+    } else {
+      showStatus(result.samples.toLocaleString() + " classified samples.");
+    }
+    for (const check of result.checks || []) {
+      const item = document.createElement("li");
+      const value = check.check === "FSM valid-row coverage" ? Number(check.value).toFixed(2) + "%" : check.value;
+      item.textContent = check.check + ": " + value + " (required: " + check.criterion + ")";
+      checks.append(item);
+    }
     for (const state of result.states || []) {
       const row = document.createElement("div");
       row.className = "state";

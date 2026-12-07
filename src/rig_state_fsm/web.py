@@ -73,6 +73,7 @@ def analyze(options: dict, run_dir: Path) -> dict:
         raise ValueError("The CSV contains column headers but no data rows.")
 
     interval = None
+    failed_checks = []
     if mode == "stage2":
         missing = READY_COLUMNS - set(frame.columns)
         if missing:
@@ -85,10 +86,13 @@ def analyze(options: dict, run_dir: Path) -> dict:
         checks = reports["handoff_readiness"]
         if checks.iloc[-1]["status"] != "READY FOR FSM":
             failed = checks.loc[checks["status"].eq("FAIL"), ["check", "value", "criterion"]]
-            return {"status": "review", "checks": failed.to_dict("records"), "interval": interval,
-                    "reports": ["qc", "sampling"]}
+            failed_checks = failed.to_dict("records")
+            if options.get("exploratory") is not True:
+                return {"status": "review", "checks": failed_checks, "interval": interval,
+                        "reports": ["qc", "sampling"]}
 
-    classification = classify_frame(frame, run_dir / "fsm", well, native_sampling=True)
+    classification_name = f"{well} (exploratory, Stage 2 QC flagged)" if failed_checks else well
+    classification = classify_frame(frame, run_dir / "fsm", classification_name, native_sampling=True)
     if mode == "stage2" and len(classification["df"]) > 1:
         interval = float(classification["med_dt"])
     counts = pd.read_csv(run_dir / "fsm" / STATE_COUNTS)
@@ -98,7 +102,8 @@ def analyze(options: dict, run_dir: Path) -> dict:
                 shutil.copytree(run_dir / stage, Path(bundle_dir) / stage)
         shutil.make_archive(str(run_dir / "reports"), "zip", bundle_dir)
     return {
-        "status": "complete", "well": well, "samples": int(counts["Count"].sum()),
+        "status": "exploratory" if failed_checks else "complete",
+        "well": classification_name, "checks": failed_checks, "samples": int(counts["Count"].sum()),
         "states": counts.to_dict("records"), "interval": interval,
         "reports": [key for key, (stage, name, _) in REPORTS.items() if (run_dir / stage / name).is_file()],
     }
