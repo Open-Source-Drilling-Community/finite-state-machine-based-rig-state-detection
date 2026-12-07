@@ -38,7 +38,8 @@ def test_raw_example_runs_all_three_stages(example_run):
 def test_stage2_csv_reproduces_raw_workflow_labels(example_run, tmp_path):
     root, expected = example_run
     csv = (root / "stage2/stage2_processed_fsm_ready.csv").read_text()
-    result = analyze({"mode": "stage2", "csv": csv}, tmp_path)
+    (tmp_path / "input.csv").write_text(csv)
+    result = analyze({"mode": "stage2"}, tmp_path)
     assert result["states"] == expected["states"]
     filename = Path("fsm/fsm_labeled_compact_corrected.csv")
     assert (tmp_path / filename).read_bytes() == (root / filename).read_bytes()
@@ -46,8 +47,9 @@ def test_stage2_csv_reproduces_raw_workflow_labels(example_run, tmp_path):
 
 def test_quality_gate_keeps_report_for_inspection(tmp_path):
     frame = example_frame().drop(columns="DIFF_PRESSURE_ORIGINAL")
+    frame.to_csv(tmp_path / "input.csv", index=False)
     result = analyze({
-        "mode": "raw", "csv": frame.to_csv(index=False),
+        "mode": "raw",
         "columns": {column: column for column in frame}, "units": EXAMPLE_UNITS,
     }, tmp_path)
     assert result == {
@@ -112,8 +114,9 @@ def test_metric_mapping_is_converted_before_classification(tmp_path):
     ("TIMESTAMP,BIT_DEPTH_FSM_FT\n2026-01-01,500\n", "Stage-2 CSV is missing"),
 ])
 def test_invalid_stage2_upload(csv, error, tmp_path):
+    (tmp_path / "input.csv").write_text(csv)
     with pytest.raises(ValueError, match=error):
-        analyze({"mode": "stage2", "csv": csv}, tmp_path)
+        analyze({"mode": "stage2"}, tmp_path)
 
 
 @pytest.mark.parametrize("pumping_and_rotating,expected", [(False, "Trip-In"), (True, "Reaming")])

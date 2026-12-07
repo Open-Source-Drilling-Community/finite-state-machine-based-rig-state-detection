@@ -14,7 +14,7 @@ Install the project with `python -m pip install -e .`, then run `rig-state-fsm-w
 
 For raw data, confirm the suggested mappings against the vendors’ channel definitions. A full timestamp belongs in **Time / timestamp column**. If the export splits date and time, also map **Date column** under **Optional channels**. Choose the native units shown in the source export. For well files with multiple bit sizes, use the mapped bit-size channel or enter each verified depth section. Section ranges include the top and exclude the base. Fill an uncovered interval with a verified single-size fallback only when that size applies.
 
-The workbench processes files in the local Python process and binds to the loopback interface. It accepts CSV files up to 25 MiB. Use the CLI for larger files, combining CSV or ZIP archives, or working with Parquet. Download reports before stopping the server. Workbench files are in a temporary directory for the lifetime of the server and are cleaned up on normal shutdown.
+The workbench processes files in the local Python process and binds to the loopback interface. The browser streams CSV uploads to a temporary file. Processing still needs memory for the working data and disk space for outputs. Use the CLI to combine CSV or ZIP archives or work with Parquet. Download reports before stopping the server. Workbench files are in a temporary directory for the lifetime of the server and are cleaned up on normal shutdown.
 
 ### Stage 1 · Channel mapping and derived values
 

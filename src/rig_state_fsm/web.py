@@ -13,7 +13,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.resources import files
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import pandas as pd
 
@@ -21,8 +21,8 @@ from .channels import RAW_CHANNELS, RAW_UNITS, REQUIRED_CHANNELS
 from .example import EXAMPLE_UNITS, example_frame
 from .runner import DASHBOARD_FILENAME, classify_frame, prepare_raw, preprocess_frame, read_table
 
-MAX_CSV_BYTES = 25 * 1024 * 1024
-MAX_REQUEST_BYTES = 2 * MAX_CSV_BYTES + 65536
+TRANSFER_CHUNK_BYTES = 1024 * 1024
+MAX_OPTIONS_BYTES = 32 * 1024
 STATE_COUNTS = "fsm_state_counts_corrected.csv"
 LABELS = "fsm_labeled_compact_corrected.csv"
 READY_COLUMNS = {
@@ -54,14 +54,8 @@ def analyze(options: dict, run_dir: Path) -> dict:
         frame.to_csv(input_path, index=False)
         options = {"units": EXAMPLE_UNITS}
         options["columns"] = {column: column for column in frame.columns}
-    else:
-        csv_text = options.get("csv")
-        if not isinstance(csv_text, str) or not csv_text.strip():
-            raise ValueError("Choose a CSV file containing data.")
-        data = csv_text.encode("utf-8")
-        if len(data) > MAX_CSV_BYTES:
-            raise ValueError("The browser accepts CSV files up to 25 MiB. Use the CLI for larger exports.")
-        input_path.write_bytes(data)
+    elif not input_path.is_file() or not input_path.stat().st_size:
+        raise ValueError("Choose a CSV file containing data.")
 
     if mode in {"raw", "example"}:
         columns = options.get("columns")
@@ -152,24 +146,43 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if self.path != "/analyze":
             self.send_error(HTTPStatus.NOT_FOUND)
             return
-        if self.headers.get_content_type() != "application/json":
-            self.send_json({"error": "Send a JSON request."}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+        content_type = self.headers.get_content_type()
+        if content_type not in {"application/json", "text/csv"}:
+            self.send_json({"error": "Send a CSV file or an example request."}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
-        if not 0 < length <= MAX_REQUEST_BYTES:
-            self.send_json({"error": "Choose a CSV up to 25 MiB."}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        if length <= 0:
+            self.send_json({"error": "Choose a nonempty CSV file."}, HTTPStatus.BAD_REQUEST)
             return
         run_dir = self.server.output_root / uuid.uuid4().hex
         run_dir.mkdir()
         try:
-            options = json.loads(self.rfile.read(length))
-            if not isinstance(options, dict):
-                raise ValueError("Invalid analysis request.")
+            if content_type == "text/csv":
+                metadata = self.headers.get("X-FSM-Options", "")
+                if len(metadata) > MAX_OPTIONS_BYTES:
+                    raise ValueError("Channel and unit settings are too large.")
+                options = json.loads(unquote(metadata))
+                if not isinstance(options, dict) or options.get("mode") not in {"raw", "stage1", "stage2"}:
+                    raise ValueError("Choose a CSV input type.")
+                with (run_dir / "input.csv").open("wb") as destination:
+                    remaining = length
+                    while remaining:
+                        chunk = self.rfile.read(min(remaining, TRANSFER_CHUNK_BYTES))
+                        if not chunk:
+                            raise ValueError("The CSV upload ended early. Choose the file and try again.")
+                        destination.write(chunk)
+                        remaining -= len(chunk)
+            else:
+                if length > MAX_OPTIONS_BYTES:
+                    raise ValueError("Example request is too large.")
+                options = json.loads(self.rfile.read(length))
+                if not isinstance(options, dict) or options.get("mode") != "example":
+                    raise ValueError("Choose a CSV file or try the synthetic example.")
             result = analyze(options, run_dir)
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, KeyError, TypeError, OSError) as exc:
             shutil.rmtree(run_dir)
             self.send_json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
             return

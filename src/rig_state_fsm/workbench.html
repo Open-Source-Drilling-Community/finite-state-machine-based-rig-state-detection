@@ -23,7 +23,7 @@ main{max-width:1080px;margin:-1.25rem auto 3rem;padding:0 1rem;display:grid;gap:
 <option value="raw">Raw EDR CSV</option><option value="stage1">Stage 1 · mapped and calculated</option><option value="stage2">Stage 2 · FSM-ready</option>
 </select></div>
 <div class="field"><label for="well">Well name <small>(optional)</small></label><input id="well" maxlength="120" placeholder="My well"></div>
-<div class="field"><label for="file">CSV file</label><input type="file" id="file" accept=".csv,text/csv" required aria-describedby="file-help"><br><small id="file-help">UTF-8 CSV, up to 25 MiB. Files are processed on this computer.</small></div>
+<div class="field"><label for="file">CSV file</label><input type="file" id="file" accept=".csv,text/csv" required aria-describedby="file-help"><br><small id="file-help">UTF-8 CSV. Files are processed on this computer. Large files may take longer.</small></div>
 <div id="raw-settings" hidden>
 <h3>Channel mapping</h3>
 <p class="muted">Confirm the suggested columns. Use the time field for a full timestamp or pair it with a date field.</p>
@@ -45,12 +45,12 @@ main{max-width:1080px;margin:-1.25rem auto 3rem;padding:0 1rem;display:grid;gap:
 <section class="card" id="results" aria-labelledby="results-title">
 <h2 id="results-title">Results</h2>
 <p id="status" role="status" class="muted">Classification results and downloads will appear here.</p>
-<div id="outputs" hidden><h3 id="result-well"></h3><div id="states"></div><div class="actions" id="downloads"></div></div>
+<div id="outputs" hidden><h3 id="result-well"></h3><p class="muted" id="result-source"></p><div id="states"></div><div class="actions" id="downloads"></div></div>
 </section>
 </main>
 <script>
 const get = id => document.getElementById(id);
-const limit = 25 * 1024 * 1024;
+const headerPreviewBytes = 1024 * 1024;
 const labels = {dashboard:"Open dashboard", labels:"Labeled CSV", intervals:"State intervals", qc:"Stage 2 QC", archive:"All reports ZIP"};
 const aliases = {
   TIME:["Timestamp","DateTime","UtcTime","RigTime"], DATE:["Date"],
@@ -60,7 +60,7 @@ const aliases = {
   WOB_ORIGINAL:["WOBA","WOB"], ROP_ORIGINAL:["ROPA","ROP"],
   DIFF_PRESSURE_ORIGINAL:["DP","Differential Pressure"], BIT_DIAMETER_IN:["Bit Diameter","Bit Size"]
 };
-let csv = "";
+let selectedFile = null;
 const settings = fetch("/settings").then(response => {
   if (!response.ok) throw Error("Could not load channel and unit settings.");
   return response.json();
@@ -94,25 +94,28 @@ function selectField(parent, key, label, values, chosen) {
 }
 function updateSettingsVisibility() {
   const rawSettings = get("raw-settings");
-  rawSettings.hidden = !(csv && get("mode").value === "raw");
+  rawSettings.hidden = !(selectedFile && get("mode").value === "raw");
   for (const field of rawSettings.querySelectorAll("input,select,button")) field.disabled = rawSettings.hidden;
 }
-get("mode").addEventListener("change", updateSettingsVisibility);
+function clearResults(message) {
+  get("outputs").hidden = true;
+  showStatus(message);
+}
+get("mode").addEventListener("change", () => {
+  updateSettingsVisibility();
+  clearResults("Choose or confirm your file, then run classification.");
+});
 get("file").addEventListener("change", async event => {
   const file = event.target.files[0];
-  csv = "";
+  selectedFile = null;
   updateSettingsVisibility();
+  clearResults(file ? "Reading CSV columns…" : "Choose a CSV file to begin.");
   if (!file) return;
-  if (file.size > limit) {
-    showStatus("Choose a CSV up to 25 MiB. Use the CLI for larger exports.", true);
-    event.target.value = "";
-    return;
-  }
   try {
-    const [text, fields] = await Promise.all([file.text(), settings]);
+    const [text, fields] = await Promise.all([file.slice(0, headerPreviewBytes).text(), settings]);
     if (event.target.files[0] !== file) return;
-    csv = text.replace(/^\uFEFF/, "");
-    const columns = headerColumns(csv);
+    const columns = headerColumns(text.replace(/^\uFEFF/, ""));
+    if (!file.size) throw Error("Choose a nonempty CSV file.");
     const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, "");
     for (const id of ["required", "optional", "units"]) get(id).replaceChildren();
     for (const [key, label] of Object.entries(fields.channels)) {
@@ -121,9 +124,12 @@ get("file").addEventListener("change", async event => {
       selectField(get(fields.required.includes(key) ? "required" : "optional"), key, label, ["", ...columns], guess);
     }
     for (const [key, choices] of Object.entries(fields.units)) selectField(get("units"), key, key, choices, choices[0]);
+    selectedFile = file;
     updateSettingsVisibility();
+    showStatus("Ready to classify " + file.name + ".");
   } catch (error) {
-    csv = "";
+    if (event.target.files[0] !== file) return;
+    selectedFile = null;
     showStatus(error.message, true);
   }
 });
@@ -150,12 +156,11 @@ function values(selector) {
   return Object.fromEntries([...document.querySelectorAll(selector)].filter(el => el.value).map(el => [el.dataset.key, el.value]));
 }
 async function analyze(mode) {
-  get("run").disabled = get("example").disabled = true;
+  get("run").disabled = get("example").disabled = get("file").disabled = get("mode").disabled = true;
   get("outputs").hidden = true;
   showStatus("Processing well data…");
   try {
     const options = {mode, well:get("well").value.trim()};
-    if (mode !== "example") options.csv = csv;
     if (mode === "raw") {
       options.columns = values("#required select, #optional select");
       options.units = values("#units select");
@@ -163,10 +168,15 @@ async function analyze(mode) {
       options.sections = [...document.querySelectorAll(".section-row")].map(row =>
         Object.fromEntries([...row.querySelectorAll("input")].map(el => [el.dataset.key, Number(el.value)])));
     }
-    const response = await fetch("/analyze", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(options)});
+    const source = mode === "example" ? "Built-in synthetic example" : selectedFile.name;
+    const request = mode === "example"
+      ? {headers:{"Content-Type":"application/json"}, body:JSON.stringify(options)}
+      : {headers:{"Content-Type":"text/csv", "X-FSM-Options":encodeURIComponent(JSON.stringify(options))}, body:selectedFile};
+    const response = await fetch("/analyze", {method:"POST", ...request});
     const result = await response.json();
     if (!response.ok) throw Error(result.error || "Analysis failed.");
     get("result-well").textContent = result.well || "";
+    get("result-source").textContent = source;
     get("states").replaceChildren();
     get("downloads").replaceChildren();
     if (result.status === "review") showStatus("Stage 2 needs review. Failed checks: " + result.failed.join(", ") + ".", true);
@@ -190,12 +200,12 @@ async function analyze(mode) {
   } catch (error) {
     showStatus(error.message, true);
   } finally {
-    get("run").disabled = get("example").disabled = false;
+    get("run").disabled = get("example").disabled = get("file").disabled = get("mode").disabled = false;
   }
 }
 get("analysis").addEventListener("submit", event => {
   event.preventDefault();
-  if (!csv) { showStatus("Choose a CSV and wait for its columns to load.", true); return; }
+  if (!selectedFile) { showStatus("Choose a CSV and wait for its columns to load.", true); return; }
   analyze(get("mode").value);
 });
 get("example").addEventListener("click", () => analyze("example"));
