@@ -1,11 +1,52 @@
 from __future__ import annotations
 
 import csv
+import tempfile
+import warnings
 import zipfile
 from pathlib import Path
 from typing import Iterable
 
 import pandas as pd
+
+
+def read_csv_export(path: Path) -> pd.DataFrame:
+    """Repair surplus empty trailing fields while preserving populated values."""
+    try:
+        frame = pd.read_csv(path, low_memory=False)
+        if isinstance(frame.index, pd.RangeIndex):
+            return frame
+    except pd.errors.ParserError:
+        pass
+
+    repaired = 0
+    with path.open(encoding="utf-8-sig", newline="") as source, tempfile.TemporaryFile(
+        mode="w+", encoding="utf-8", newline=""
+    ) as normalized:
+        reader = csv.reader(source, strict=True)
+        writer = csv.writer(normalized)
+        try:
+            header = next(reader)
+            width = len(header)
+            writer.writerow(header)
+            for row in reader:
+                if len(row) > width:
+                    if any(value.strip() for value in row[width:]):
+                        raise ValueError(
+                            f"CSV line {reader.line_num} has {len(row)} fields but the header has "
+                            f"{width}. Extra fields contain data. Check that row for a stray comma "
+                            "or broken quotation marks, or re-export the CSV."
+                        )
+                    row = row[:width]
+                    repaired += 1
+                writer.writerow(row)
+        except csv.Error as exc:
+            raise ValueError(f"Invalid CSV quoting near line {reader.line_num}. Check the source export.") from exc
+        normalized.seek(0)
+        frame = pd.read_csv(normalized, low_memory=False, index_col=False)
+    if repaired:
+        warnings.warn(f"Ignored surplus empty trailing fields in {repaired} CSV rows.", stacklevel=2)
+    return frame
 
 
 def csv_members(path: Path) -> list[str]:

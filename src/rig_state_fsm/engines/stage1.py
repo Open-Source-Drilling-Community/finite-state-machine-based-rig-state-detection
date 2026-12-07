@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from rig_state_fsm.channels import RAW_CHANNELS, RAW_UNITS
+from rig_state_fsm.io import read_csv_export
 
 try:
     from IPython.display import display
@@ -126,7 +127,7 @@ if file_path is None:
 print("\nUsing file:")
 print(file_path)
 
-df = pd.read_csv(file_path, low_memory=False)
+df = read_csv_export(file_path)
 if df.empty:
     raise ValueError("The CSV contains column headers but no data rows.")
 all_cols = list(df.columns)
@@ -345,6 +346,8 @@ def build_timestamp(frame):
             return out, "DATE_PLUS_TIME"
 
     if "TIME" in out.columns:
+        if options and str(column_mapping.get("TIME", "")).strip().lower() == "hh:mm:ss":
+            raise ValueError("Stage 1 needs a source date column alongside HH:MM:SS to build well timestamps.")
         timestamp = parse_datetime_robust(out["TIME"])
         if timestamp.notna().mean() > 0.80:
             out["TIMESTAMP"] = timestamp
@@ -661,6 +664,11 @@ if missing_diameter.any() and DEFAULT_BIT_DIAMETER_IN is not None:
 
 missing_diameter = analysis_df["BIT_DIAMETER_IN"].isna() | analysis_df["BIT_DIAMETER_IN"].le(0)
 if missing_diameter.any():
+    if options:
+        raise ValueError(
+            "Bit diameter is missing for some depths. Map the bit-size channel, enter verified "
+            "depth sections that cover those rows, or enter a verified fallback diameter."
+        )
     raise ValueError(
         "Bit diameter is unavailable for some rows. Map a bit-diameter channel, "
         "set FSM_BIT_SECTIONS_JSON to the verified well program, or explicitly "

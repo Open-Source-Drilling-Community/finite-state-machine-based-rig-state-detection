@@ -26,12 +26,13 @@ main{max-width:1080px;margin:-1.25rem auto 3rem;padding:0 1rem;display:grid;gap:
 <div class="field"><label for="file">CSV file</label><input type="file" id="file" accept=".csv,text/csv" required aria-describedby="file-help"><br><small id="file-help">UTF-8 CSV. Files are processed on this computer. Large files may take longer.</small></div>
 <div id="raw-settings" hidden>
 <h3>Channel mapping</h3>
-<p class="muted">Confirm the suggested columns. Use the time field for a full timestamp or pair it with a date field.</p>
+<p class="muted">Stage 1 builds timestamps from these raw columns. For an export with HH:MM:SS, confirm the source date column too. Stage 2 then cleans and checks the data.</p>
 <div id="required" class="grid"></div>
 <details><summary>Optional channels</summary><div id="optional" class="grid"></div></details>
 <h3>Source units</h3>
 <p class="muted">Match these units to the CSV before running.</p>
 <div id="units" class="unit-grid"></div>
+<p id="torque-note" class="notice footnote" hidden>The selected torque header says “unitless.” Verify the actual torque unit in the export metadata, then select it under Source units.</p>
 <details><summary>Verified bit sizes</summary>
 <p class="muted footnote">Use a mapped bit-diameter column, add depth sections in measured feet, or specify a verified single size in inches.</p>
 <div id="sections"></div>
@@ -53,7 +54,7 @@ const get = id => document.getElementById(id);
 const headerPreviewBytes = 1024 * 1024;
 const labels = {dashboard:"Open dashboard", labels:"Labeled CSV", intervals:"State intervals", qc:"Stage 2 QC", archive:"All reports ZIP"};
 const aliases = {
-  TIME:["Timestamp","DateTime","UtcTime","RigTime"], DATE:["Date"],
+  TIME:["Timestamp","DateTime","UtcTime","RigTime","HH:MM:SS"], DATE:["Date","YYYY/MM/DD","YYYY-MM-DD","MM/DD/YYYY","DD/MM/YYYY","MM-DD-YYYY","YY/MM/DD","YYYYMMDD"],
   BIT_DEPTH:["DBTM","BDEP"], HOLE_DEPTH:["DMEA","MD"], BLOCK_POSITION:["BPOS"],
   HOOK_LOAD:["HKLD","HKLA"], ROTARY_RPM:["RPMA","RPM"], ROTARY_TORQUE:["TQA"],
   PUMP_OUTPUT:["MFIA","Flow In"], PUMP_PRESSURE:["SPPA","SPP","Standpipe Pressure"],
@@ -92,6 +93,17 @@ function selectField(parent, key, label, values, chosen) {
   control.append(select);
   parent.append(control);
 }
+function verifyTorqueUnit(reset=false) {
+  const torque = document.querySelector('select[data-key="ROTARY_TORQUE"]');
+  const unit = document.querySelector('select[data-key="Torque unit"]');
+  const ambiguous = /unitless|unknown/i.test(torque?.value || "");
+  get("torque-note").hidden = !ambiguous;
+  if (ambiguous && reset) unit.value = "";
+  if (!ambiguous && unit && !unit.value) unit.selectedIndex = 1;
+}
+get("required").addEventListener("change", event => {
+  if (event.target.dataset.key === "ROTARY_TORQUE") verifyTorqueUnit(true);
+});
 function updateSettingsVisibility() {
   const rawSettings = get("raw-settings");
   rawSettings.hidden = !(selectedFile && get("mode").value === "raw");
@@ -121,9 +133,12 @@ get("file").addEventListener("change", async event => {
     for (const [key, label] of Object.entries(fields.channels)) {
       const preferred = [key, ...(aliases[key] || [])].map(normalize);
       const guess = preferred.map(alias => columns.find(column => normalize(column) === alias)).find(Boolean) || "";
-      selectField(get(fields.required.includes(key) ? "required" : "optional"), key, label, ["", ...columns], guess);
+      const group = key === "DATE" || fields.required.includes(key) ? "required" : "optional";
+      const caption = key === "TIME" ? "Source time or date/time column" : key === "DATE" ? "Source date (for separate date and time)" : label;
+      selectField(get(group), key, caption, ["", ...columns], guess);
     }
-    for (const [key, choices] of Object.entries(fields.units)) selectField(get("units"), key, key, choices, choices[0]);
+    for (const [key, choices] of Object.entries(fields.units)) selectField(get("units"), key, key, key === "Torque unit" ? ["", ...choices] : choices, choices[0]);
+    verifyTorqueUnit(true);
     selectedFile = file;
     updateSettingsVisibility();
     showStatus("Ready to classify " + file.name + ".");
@@ -140,7 +155,7 @@ get("add-section").addEventListener("click", () => {
     const wrapper = document.createElement("label");
     const input = document.createElement("input");
     input.type = "number"; input.step = "any"; input.min = key === "bit_diameter_in" ? "0.0001" : "0";
-    input.required = true; input.dataset.key = key;
+    input.dataset.key = key;
     wrapper.textContent = label;
     wrapper.append(input);
     row.append(wrapper);
@@ -165,8 +180,20 @@ async function analyze(mode) {
       options.columns = values("#required select, #optional select");
       options.units = values("#units select");
       options.diameter = get("diameter").value ? Number(get("diameter").value) : null;
-      options.sections = [...document.querySelectorAll(".section-row")].map(row =>
-        Object.fromEntries([...row.querySelectorAll("input")].map(el => [el.dataset.key, Number(el.value)])));
+      if (/^hh:mm:ss$/i.test(options.columns.TIME || "") && !options.columns.DATE) {
+        throw Error("Choose the source date column alongside HH:MM:SS. Stage 1 combines them.");
+      }
+      if (!options.units["Torque unit"]) {
+        throw Error("Verify and select the source torque unit. The selected CSV header says “unitless” or “unknown.”");
+      }
+      const sectionRows = [...document.querySelectorAll(".section-row")]
+        .map(row => [...row.querySelectorAll("input")])
+        .filter(fields => fields.some(field => field.value !== ""));
+      if (sectionRows.some(fields => fields.some(field => field.value === ""))) {
+        throw Error("Complete the top, base, and diameter of each bit section you started.");
+      }
+      options.sections = sectionRows.map(fields =>
+        Object.fromEntries(fields.map(field => [field.dataset.key, Number(field.value)])));
     }
     const source = mode === "example" ? "Built-in synthetic example" : selectedFile.name;
     const request = mode === "example"
@@ -199,6 +226,7 @@ async function analyze(mode) {
     get("outputs").hidden = false;
   } catch (error) {
     showStatus(error.message, true);
+    get("results").scrollIntoView({block:"nearest"});
   } finally {
     get("run").disabled = get("example").disabled = get("file").disabled = get("mode").disabled = false;
   }

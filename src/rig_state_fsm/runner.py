@@ -11,6 +11,8 @@ import pandas as pd
 from .channels import RAW_CHANNELS, RAW_UNITS, REQUIRED_CHANNELS
 from .engines.stage2 import PreprocessConfig, preprocess_working_dataframe
 
+from .io import read_csv_export
+
 ENGINE_ROOT = Path(__file__).resolve().parent / "engines"
 DASHBOARD_FILENAME = "fsm_UNIFIED_linked_operational_bitrun_dashboard.html"
 
@@ -18,7 +20,7 @@ DASHBOARD_FILENAME = "fsm_UNIFIED_linked_operational_bitrun_dashboard.html"
 def read_table(input_path: Path) -> pd.DataFrame:
     path = Path(input_path)
     if path.suffix.lower() == ".csv":
-        return pd.read_csv(path, low_memory=False)
+        return read_csv_export(path)
     if path.suffix.lower() in {".parquet", ".pq"}:
         return pd.read_parquet(path)
     raise ValueError("Input must be a CSV or Parquet file.")

@@ -25,3 +25,20 @@ def test_zip_preserves_source_columns_and_counts_bad_timestamps(tmp_path):
     assert report == {"sources": 2, "rows_read": 3, "invalid_timestamps": 1,
                       "duplicate_timestamps_removed": 1, "rows_written": 1}
     assert pd.read_csv(output)["__timestamp"].tolist() == ["last"]
+
+
+def test_csv_export_repairs_only_empty_trailing_fields(tmp_path):
+    import pytest
+    from rig_state_fsm.io import read_csv_export
+
+    source = tmp_path / "export.csv"
+    source.write_text('Date,Time,Note\n2021-01-01,23:59:50,"a,b"\n2021-01-02,00:00:00,second,\n')
+    with pytest.warns(UserWarning, match="1 CSV rows"):
+        frame = read_csv_export(source)
+    assert frame["Note"].tolist() == ["a,b", "second"]
+    source.write_text("Date,Time\n2021-01-01,23:59:50\n2021-01-02,00:00:00,extra\n")
+    with pytest.raises(ValueError, match="CSV line 3.*Extra fields contain data"):
+        read_csv_export(source)
+    source.write_text("Date,Time\n2021-01-02,00:00:00,extra\n")
+    with pytest.raises(ValueError, match="CSV line 2.*Extra fields contain data"):
+        read_csv_export(source)

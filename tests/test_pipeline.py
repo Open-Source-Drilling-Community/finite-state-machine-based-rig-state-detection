@@ -147,3 +147,20 @@ def test_single_valid_record_is_supported(example_run, tmp_path):
     assert result["state_counts"][["RigState", "Count"]].to_dict("records") == [
         {"RigState": "Idle", "Count": 1},
     ]
+
+
+def test_raw_date_and_clock_preserve_midnight_transition(tmp_path):
+    frame = example_frame()
+    times = pd.date_range("2021-07-26 23:58:00", periods=len(frame), freq="s")
+    frame["YYYY/MM/DD"] = times.strftime("%Y/%m/%d")
+    frame["HH:MM:SS"] = times.strftime("%H:%M:%S")
+    frame = frame.drop(columns="TIME")
+    source = tmp_path / "raw.csv"
+    frame.to_csv(source, index=False)
+    columns = {key: key for key in frame if key not in {"YYYY/MM/DD", "HH:MM:SS"}}
+    columns["TIME"] = "HH:MM:SS"
+    with pytest.raises(ValueError, match="needs a source date"):
+        prepare_raw(source, tmp_path / "missing-date", columns=columns, units=EXAMPLE_UNITS)
+    columns["DATE"] = "YYYY/MM/DD"
+    result = prepare_raw(source, tmp_path / "stage1", columns=columns, units=EXAMPLE_UNITS)
+    assert result["TIMESTAMP"].tolist() == times.tolist()
