@@ -15,3 +15,7 @@ The standalone build uses the same form as the HTTP workbench. Choose a raw EDR 
 To compare an output with the native workbench, use the same CSV and settings in each, then compare the downloaded labeled CSV and state intervals. A run manifest records the dependency versions. Use matching versions when checking for byte-for-byte parity. The browser pins NumPy 2.0.2, pandas 2.2.3, and Plotly 5.24.1. Environment fields in the manifest may differ because the browser runs WebAssembly.
 
 The initial parity check ran the standalone HTML in Chromium and the native Python pipeline with matching NumPy, pandas, and Plotly versions. Both the synthetic Stage 2 case (900 samples) and the first six hours of the 78B-32 Stage 2 field export (2,160 samples) produced byte-identical labeled CSV and state interval CSV files. This compares execution environments using the same classifier and does not measure classification accuracy.
+
+## GitHub Pages
+
+In the repository, open **Settings → Pages**. Under **Build and deployment**, select **GitHub Actions** as the source. The **Browser demo and v1.1.0 release** workflow builds the single-file page and deploys it after each push to `main`. To publish an existing commit after enabling Pages, run that workflow manually against `main` from the **Actions** tab.
