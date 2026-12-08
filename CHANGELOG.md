@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## 1.1.0 — 2026-12-08
+
+- Added a standalone browser workbench and automatic GitHub Pages deployment.
+- Added run manifests and verified replay, raw EDR quality checks, and exploratory classification.
+- Corrected a circulation classification case and documented the 78B-32 field validation.
+
 ## 0.2.0rc1 — 2026-09-26
 
 - Aligned the public project title and citation metadata with the thesis title.

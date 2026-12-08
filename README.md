@@ -4,7 +4,7 @@ An open-source, auditable deterministic finite-state-machine workflow developed 
 
 ## Status
 
-This is a **research release candidate (v0.2.0rc1)**. The reference regression dataset passes the implemented semantic checks. Cross-well classification accuracy must not be claimed until additional wells are processed and compared with independent DDR or manually reviewed labels.
+Version **1.1.0** includes a browser workbench and reproducible run manifests. The 78B-32 field validation was exploratory. Cross-well drilling classification accuracy remains unverified.
 
 ## States
 
@@ -13,7 +13,7 @@ The engine distinguishes drilling, circulating/rotating, connection, stationary,
 ## Install
 
 ```bash
-git clone https://github.com/fidanibrahimova24/finite-state-machine-based-rig-state-detection.git
+git clone https://github.com/Open-Source-Drilling-Community/finite-state-machine-based-rig-state-detection.git
 cd finite-state-machine-based-rig-state-detection
 python3 -m venv .venv
 source .venv/bin/activate
@@ -27,6 +27,26 @@ On Windows PowerShell, activate the environment with:
 ```powershell
 .venv\Scripts\Activate.ps1
 ```
+
+## Try the browser demo
+
+[Open the rig-state workbench on GitHub Pages](https://open-source-drilling-community.github.io/finite-state-machine-based-rig-state-detection/).
+
+Choose **Try synthetic example** to test the browser version. The expected result is **900 classified samples**. Download the labeled CSV or open the dashboard to inspect the results. The runtime downloads on first use, and processing happens on your device.
+
+For the standalone file, download `rig-state-workbench.html` from the [v1.1.0 release](https://github.com/Open-Source-Drilling-Community/finite-state-machine-based-rig-state-detection/releases/tag/v1.1.0) or [build it from source](browser/README.md). GitHub Actions rebuilds and deploys the hosted demo on each push to `main` after Pages is configured with **GitHub Actions** as the source.
+
+## Run the local Python workbench
+
+From the installed environment, start the local workbench:
+
+```bash
+rig-state-fsm-web
+```
+
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765) and choose **Try synthetic example** or upload a CSV. For a raw EDR export, confirm the channel mapping and units and supply the verified bit size or schedule. Download the labeled CSV, state intervals, QC report, or the full bundle. Select **Open dashboard** for linked plots and stand and bit-run analysis.
+
+See the [workflow and data reference](docs/workflow.md) for required columns, supported units, Python examples, and QC troubleshooting.
 
 ## Run a new well
 

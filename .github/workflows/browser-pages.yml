@@ -1,0 +1,82 @@
+name: Browser demo and v1.1.0 release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build standalone HTML
+        run: |
+          mkdir -p public
+          node browser/build.mjs public/index.html
+          test -s public/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  release-v1-1-0:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check whether v1.1.0 needs publishing
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.1.0 --json isDraft --jq .isDraft | grep -qx false; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.release.outputs.publish == 'true'
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        if: steps.release.outputs.publish == 'true'
+        with:
+          node-version: 22
+      - name: Verify and publish v1.1.0
+        if: steps.release.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install -e '.[test]'
+          python -c 'from rig_state_fsm import __version__; assert __version__ == "1.1.0"'
+          python -m pytest -q
+          node browser/build.mjs rig-state-workbench.html
+          gh release create v1.1.0 rig-state-workbench.html \
+            --target "$GITHUB_SHA" --title "v1.1.0" --notes-file docs/release-v1.1.0.md
