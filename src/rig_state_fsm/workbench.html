@@ -63,10 +63,27 @@ const aliases = {
   DIFF_PRESSURE_ORIGINAL:["DP","Differential Pressure"], BIT_DIAMETER_IN:["Bit Diameter","Bit Size"]
 };
 let selectedFile = null;
-const settings = fetch("/settings").then(response => {
-  if (!response.ok) throw Error("Could not load channel and unit settings.");
-  return response.json();
-});
+const transport = window.fsmTransport || {
+  async settings() {
+    const response = await fetch("/settings");
+    if (!response.ok) throw Error("Could not load channel and unit settings.");
+    return response.json();
+  },
+  async analyze(options, file) {
+    const request = file
+      ? {headers:{"Content-Type":"text/csv", "X-FSM-Options":encodeURIComponent(JSON.stringify(options))}, body:file}
+      : {headers:{"Content-Type":"application/json"}, body:JSON.stringify(options)};
+    const response = await fetch("/analyze", {method:"POST", ...request});
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || "Analysis failed.");
+    return result;
+  },
+  report(result, report) {
+    return {url:"/runs/" + result.run + "/" + report};
+  },
+};
+const settings = transport.settings();
+settings.catch(error => showStatus(error.message, true));
 function showStatus(message, error=false) {
   get("status").textContent = message;
   get("status").className = error ? "notice error" : "notice";
@@ -240,12 +257,7 @@ async function analyze(mode) {
         Object.fromEntries(fields.map(field => [field.dataset.key, Number(field.value)])));
     }
     const source = mode === "example" ? "Built-in synthetic example" : selectedFile.name;
-    const request = mode === "example"
-      ? {headers:{"Content-Type":"application/json"}, body:JSON.stringify(options)}
-      : {headers:{"Content-Type":"text/csv", "X-FSM-Options":encodeURIComponent(JSON.stringify(options))}, body:selectedFile};
-    const response = await fetch("/analyze", {method:"POST", ...request});
-    const result = await response.json();
-    if (!response.ok) throw Error(result.error || "Analysis failed.");
+    const result = await transport.analyze(options, mode === "example" ? null : selectedFile);
     get("result-well").textContent = result.well || "";
     get("result-source").textContent = source;
     get("states").replaceChildren();
@@ -280,7 +292,9 @@ async function analyze(mode) {
     for (const report of result.reports) {
       const link = document.createElement("a");
       link.className = report === "dashboard" ? "action" : "action secondary";
-      link.href = "/runs/" + result.run + "/" + report; link.textContent = labels[report];
+      const {url, name} = transport.report(result, report);
+      link.href = url; link.textContent = labels[report];
+      if (name && report !== "dashboard") link.download = name;
       if (report === "dashboard") { link.target = "_blank"; link.rel = "noopener"; }
       get("downloads").append(link);
     }
